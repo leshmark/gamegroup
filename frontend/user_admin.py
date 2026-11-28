@@ -11,6 +11,23 @@ class UserAdmin:
         """Initialize UserAdmin"""
         self.add_user_form_visible = False
         self.update_auth_form_visible = False
+        # Game group selection: the users list and vote history are scoped to
+        # the group whose GUID7 external id is held here.
+        self.game_groups = []
+        self.current_group_id = None
+        self.group_form_mode = None
+        self._group_ui_bound = False
+        # Users currently displayed (members of the selected group), used to
+        # offer non-members in the "add existing user" dropdown.
+        self.current_users = []
+        # CurrentUser instance, wired in by App once user info is loaded; used
+        # to check the is_groups_admin permission for the group controls.
+        self.current_user = None
+
+    def has_authorization(self, permission):
+        """Check if the signed-in user has a specific authorization"""
+        info = self.current_user.current_user_info if self.current_user else None
+        return bool(info) and permission in info.get("authorizations", [])
 
     def show_notification(self, message, message_type="success", duration=4000):
         """Display an inline notification message
@@ -67,6 +84,10 @@ class UserAdmin:
                         <label>
                             <input type="checkbox" id="user-is-admin" name="is_admin" />
                             Admin
+                        </label>
+                        <label>
+                            <input type="checkbox" id="user-is-groups-admin" name="is_groups_admin" />
+                            Groups Admin
                         </label>
                     </div>
                 </div>
@@ -130,20 +151,24 @@ class UserAdmin:
         is_viewer_checked = ""
         is_contributor_checked = ""
         is_admin_checked = ""
+        groups_admin_checked = ""
 
         if selected_users:
             # Count how many users have each authorization
-            viewer_count = sum(
-                1 for u in selected_users if "is_viewer" in u.get("authorizations", "")
-            )
-            contributor_count = sum(
-                1
-                for u in selected_users
-                if "is_contributor" in u.get("authorizations", "")
-            )
-            admin_count = sum(
-                1 for u in selected_users if "is_admin" in u.get("authorizations", "")
-            )
+            # Token membership, not substring: "is_admin" is a substring of
+            # "is_groups_admin", so a naive ``in`` would pre-check Admin for
+            # groups admins who are not admins.
+            def count_with(token):
+                return sum(
+                    1
+                    for u in selected_users
+                    if token in u.get("authorizations", "").split(",")
+                )
+
+            viewer_count = count_with("is_viewer")
+            contributor_count = count_with("is_contributor")
+            admin_count = count_with("is_admin")
+            groups_admin_count = count_with("is_groups_admin")
             total = len(selected_users)
 
             # Check the box if all selected users have that authorization
@@ -153,6 +178,8 @@ class UserAdmin:
                 is_contributor_checked = "checked"
             if admin_count == total:
                 is_admin_checked = "checked"
+            if groups_admin_count == total:
+                groups_admin_checked = "checked"
 
         form_html = f"""
         <div class="add-user-form">
@@ -173,6 +200,10 @@ class UserAdmin:
                         <label>
                             <input type="checkbox" id="update-is-admin" name="is_admin" {is_admin_checked}/>
                             Admin
+                        </label>
+                        <label>
+                            <input type="checkbox" id="update-is-groups-admin" name="is_groups_admin" {groups_admin_checked}/>
+                            Groups Admin
                         </label>
                     </div>
                 </div>
@@ -228,6 +259,7 @@ class UserAdmin:
         is_viewer = document["update-is-viewer"].checked
         is_contributor = document["update-is-contributor"].checked
         is_admin = document["update-is-admin"].checked
+        is_groups_admin = document["update-is-groups-admin"].checked
 
         # Track update results
         updated_count = 0
@@ -238,14 +270,18 @@ class UserAdmin:
             """Update a single user's authorizations"""
             nonlocal updated_count, failed_updates
 
-            # Prepare data using existing POST endpoint (upsert)
+            # Prepare data using existing POST endpoint (upsert).  The
+            # authorizations apply to the selected game group only.
             user_data = {
                 "email": user["email"],
                 "username": user["username"],
                 "is_viewer": is_viewer,
                 "is_contributor": is_contributor,
                 "is_admin": is_admin,
+                "is_groups_admin": is_groups_admin,
             }
+            if self.current_group_id:
+                user_data["game_group_id"] = self.current_group_id
 
             def on_complete(req):
                 nonlocal updated_count, failed_updates
@@ -307,6 +343,7 @@ class UserAdmin:
         is_viewer = document["user-is-viewer"].checked
         is_contributor = document["user-is-contributor"].checked
         is_admin = document["user-is-admin"].checked
+        is_groups_admin = document["user-is-groups-admin"].checked
 
         # Validate
         if not email or not username:
@@ -320,7 +357,12 @@ class UserAdmin:
             "is_viewer": is_viewer,
             "is_contributor": is_contributor,
             "is_admin": is_admin,
+            "is_groups_admin": is_groups_admin,
         }
+        # With a group selected, the account is created directly in that group
+        # with the chosen authorizations; without one it lands in Default.
+        if self.current_group_id:
+            user_data["game_group_id"] = self.current_group_id
 
         # Send request
         def on_complete(req):
@@ -329,7 +371,7 @@ class UserAdmin:
                     f"User '{username}' added successfully!", "success"
                 )
                 self.hide_add_user_form()
-                self.load_users()
+                self.load_game_groups()
             else:
                 try:
                     error = json.loads(req.text)
@@ -359,10 +401,7 @@ class UserAdmin:
             if req.status == 200:
                 response = json.loads(req.text)
                 users = response.get("users", [])
-
-                if not users:
-                    users_container.innerHTML = "<p>No users found.</p>"
-                    return
+                self.current_users = users
 
                 # Create table
                 table_html = """
@@ -378,6 +417,18 @@ class UserAdmin:
                     </thead>
                     <tbody>
                 """
+
+                # Keep the table (and the action buttons below it) even when
+                # empty, so a brand-new group can still be populated.
+                if not users:
+                    empty_message = (
+                        "No users in this game group."
+                        if self.current_group_id
+                        else "No users found."
+                    )
+                    table_html += (
+                        f'<tr><td colspan="5">{empty_message}</td></tr>'
+                    )
 
                 for user in users:
                     # Parse authorizations
@@ -419,10 +470,18 @@ class UserAdmin:
                         </tr>
                     """
 
+                membership_buttons = ""
+                if self.current_group_id and self.has_authorization(
+                    "is_groups_admin"
+                ):
+                    membership_buttons = """
+                    <button id="add-existing-user-btn" class="submit-btn">Add Existing User to Group</button>
+                    <button id="remove-from-group-btn" class="submit-btn">Remove Selected from Group</button>
+"""
                 table_html += """
                     </tbody>
                 </table>
-                <div class="user-actions">
+                <div class="user-actions">""" + membership_buttons + """
                     <button id="add-user-btn" class="submit-btn">Add User</button>
                     <button id="delete-selected-users-btn" class="submit-btn">Delete Selected</button>
                     <button id="update-auth-btn" class="submit-btn">Update Authorizations</button>
@@ -479,6 +538,18 @@ class UserAdmin:
                     get_magic_link_btn.bind(
                         "click", lambda e: self.request_magic_link()
                     )
+
+                add_existing_btn = document["add-existing-user-btn"]
+                if add_existing_btn:
+                    add_existing_btn.bind(
+                        "click", lambda e: self.show_add_existing_user_form()
+                    )
+
+                remove_from_group_btn = document["remove-from-group-btn"]
+                if remove_from_group_btn:
+                    remove_from_group_btn.bind(
+                        "click", lambda e: self.remove_selected_from_group()
+                    )
             elif req.status == 403:
                 users_container.innerHTML = "<p style='color: #e74c3c;'>Access denied. Admin privileges required.</p>"
             else:
@@ -487,9 +558,14 @@ class UserAdmin:
         users_container = document["users-list-container"]
         users_container.innerHTML = "<p>Loading users...</p>"
 
+        if self.current_group_id:
+            users_url = f"{BASE_URL}/api/v1/admin/game-group/{self.current_group_id}/user"
+        else:
+            users_url = f"{BASE_URL}/api/v1/admin/user"
+
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/admin/user", True)
+        req.open("GET", users_url, True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
@@ -572,9 +648,13 @@ class UserAdmin:
             else:
                 vote_history_container.innerHTML = f"<p style='color: #e74c3c;'>Failed to load vote history. Status: {req.status}</p>"
 
+        vote_history_url = f"{BASE_URL}/api/v1/admin/vote-history"
+        if self.current_group_id:
+            vote_history_url += f"?game_group_id={self.current_group_id}"
+
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/admin/vote-history", True)
+        req.open("GET", vote_history_url, True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
@@ -764,3 +844,484 @@ class UserAdmin:
                     btn.style.display = ""
 
             close_btn.bind("click", do_close)
+
+    # ------------------------------------------------------------------
+    # Game group administration
+    # ------------------------------------------------------------------
+
+    def load_game_groups(self):
+        """Fetch game groups, populate the selector, then load the selected group's users."""
+
+        def on_complete(req):
+            if req.status == 200:
+                response = json.loads(req.text)
+                self.game_groups = response.get("game_groups", [])
+
+                # Keep the current selection when it still exists; otherwise
+                # fall back to the Default group (or the first group).
+                still_exists = any(
+                    g.get("external_id") == self.current_group_id
+                    for g in self.game_groups
+                )
+                if not still_exists:
+                    default_group = next(
+                        (g for g in self.game_groups if g.get("name") == "Default"),
+                        None,
+                    )
+                    chosen = default_group or (
+                        self.game_groups[0] if self.game_groups else None
+                    )
+                    self.current_group_id = (
+                        chosen.get("external_id") if chosen else None
+                    )
+
+                self.render_group_selector()
+            else:
+                self.show_notification("Failed to load game groups.", "error")
+            self.load_users()
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/admin/game-group", True)
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send()
+
+    def render_group_selector(self):
+        """Fill the group <select> and bind the selector controls once."""
+        select_el = document["group-select"]
+        if not select_el:
+            return
+
+        options_html = ""
+        for group in self.game_groups:
+            name = group.get("name", "")
+            member_count = group.get("member_count", 0)
+            options_html += (
+                f'<option value="{group.get("external_id", "")}">'
+                f"{name} ({member_count})</option>"
+            )
+        select_el.innerHTML = options_html
+        if self.current_group_id:
+            select_el.value = self.current_group_id
+
+        # Only groups admins may create/edit/delete groups; other admins keep
+        # the read-only selector (the backend enforces the same rule).
+        can_manage_groups = self.has_authorization("is_groups_admin")
+        for btn_id in ("new-group-btn", "edit-group-btn", "delete-group-btn"):
+            btn = document[btn_id]
+            if btn:
+                btn.style.display = "" if can_manage_groups else "none"
+
+        if not self._group_ui_bound:
+            self._group_ui_bound = True
+            select_el.bind("change", lambda e: self.handle_group_select(e))
+
+            new_group_btn = document["new-group-btn"]
+            if new_group_btn:
+                new_group_btn.bind("click", lambda e: self.show_group_form("new"))
+
+            edit_group_btn = document["edit-group-btn"]
+            if edit_group_btn:
+                edit_group_btn.bind(
+                    "click", lambda e: self.show_group_form("edit")
+                )
+
+            delete_group_btn = document["delete-group-btn"]
+            if delete_group_btn:
+                delete_group_btn.bind(
+                    "click", lambda e: self.delete_selected_group()
+                )
+
+    def handle_group_select(self, event):
+        """Switch the admin panel to the group chosen in the selector."""
+        select_el = document["group-select"]
+        if select_el:
+            self.current_group_id = select_el.value
+        self.load_users()
+
+    def get_current_group(self):
+        """The game_groups entry for the selected group, if loaded."""
+        return next(
+            (
+                g
+                for g in self.game_groups
+                if g.get("external_id") == self.current_group_id
+            ),
+            None,
+        )
+
+    def show_group_form(self, mode):
+        """Display the create/edit game group form (below the selector bar)"""
+        form_container = document["group-form-container"]
+        if not form_container:
+            return
+
+        title = "New Game Group"
+        submit_label = "Create Group"
+        name_value = ""
+        description_value = ""
+
+        if mode == "edit":
+            current = self.get_current_group()
+            if not current:
+                self.show_notification(
+                    "Select a game group to edit first.", "error"
+                )
+                return
+            name_value = current.get("name", "")
+            description_value = current.get("description") or ""
+            title = f"Edit Game Group: {name_value}"
+            submit_label = "Save Group"
+
+        form_html = f"""
+        <div class="add-user-form">
+            <h3>{title}</h3>
+            <form id="group-form">
+                <div class="form-group">
+                    <label for="group-name">Name:</label>
+                    <input type="text" id="group-name" name="name" value="{name_value}" required />
+                </div>
+                <div class="form-group">
+                    <label for="group-description">Description:</label>
+                    <input type="text" id="group-description" name="description" value="{description_value}" />
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="submit-btn">{submit_label}</button>
+                    <button type="button" id="cancel-group-form" class="submit-btn" style="margin-left: 1rem;">Cancel</button>
+                </div>
+            </form>
+        </div>
+        """
+
+        form_container.innerHTML = form_html
+        self.group_form_mode = mode
+
+        group_form = document["group-form"]
+        if group_form:
+            group_form.bind("submit", lambda e: self.handle_group_form_submit(e))
+
+        cancel_btn = document["cancel-group-form"]
+        if cancel_btn:
+            cancel_btn.bind("click", lambda e: self.hide_group_form())
+
+    def hide_group_form(self):
+        """Hide the game group form"""
+        form_container = document["group-form-container"]
+        if form_container:
+            form_container.innerHTML = ""
+        self.group_form_mode = None
+
+    def hide_add_existing_user_form(self):
+        """Hide the add-existing-user-to-group form"""
+        form_container = document["add-user-form-container"]
+        if form_container:
+            form_container.innerHTML = ""
+
+    def handle_group_form_submit(self, event):
+        """Handle game group form submission (create or update)"""
+        event.preventDefault()
+
+        name = document["group-name"].value.strip()
+        description = document["group-description"].value.strip()
+
+        if not name:
+            self.show_notification("Group name is required.", "error")
+            return
+
+        group_data = {"name": name, "description": description}
+        if self.group_form_mode == "edit":
+            group_data["external_id"] = self.current_group_id
+
+        def on_complete(req):
+            if req.status == 200:
+                self.show_notification(
+                    f"Game group '{name}' saved successfully!", "success"
+                )
+                self.hide_group_form()
+                self.load_game_groups()
+            else:
+                try:
+                    error = json.loads(req.text)
+                    self.show_notification(
+                        f"Failed to save game group: {error.get('detail', 'Unknown error')}",
+                        "error",
+                        5000,
+                    )
+                except Exception:
+                    self.show_notification(
+                        f"Failed to save game group. Status: {req.status}",
+                        "error",
+                        5000,
+                    )
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("POST", f"{BASE_URL}/api/v1/admin/game-group", True)
+        req.set_header("Content-Type", "application/json")
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send(json.dumps(group_data))
+
+    def delete_selected_group(self):
+        """Delete the selected game group after confirmation"""
+        if not self.current_group_id:
+            self.show_notification("Select a game group to delete first.", "error")
+            return
+
+        current = self.get_current_group()
+        name = current.get("name", "") if current else ""
+        if name == "Default":
+            self.show_notification(
+                "The Default game group cannot be deleted.", "error"
+            )
+            return
+
+        confirm_msg = (
+            f"Are you sure you want to delete game group '{name}'?\n\n"
+            "Its memberships will be removed. Groups with recorded "
+            "activity cannot be deleted."
+        )
+        if not window.confirm(confirm_msg):
+            return
+
+        def on_complete(req):
+            if req.status == 200:
+                self.show_notification(
+                    f"Game group '{name}' deleted successfully!", "success"
+                )
+                self.current_group_id = None
+                self.load_game_groups()
+            else:
+                try:
+                    error = json.loads(req.text)
+                    self.show_notification(
+                        f"Failed to delete game group: {error.get('detail', 'Unknown error')}",
+                        "error",
+                        5000,
+                    )
+                except Exception:
+                    self.show_notification(
+                        f"Failed to delete game group. Status: {req.status}",
+                        "error",
+                        5000,
+                    )
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open(
+            "DELETE",
+            f"{BASE_URL}/api/v1/admin/game-group/{self.current_group_id}",
+            True,
+        )
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send()
+
+    def show_add_existing_user_form(self):
+        """Display the add-existing-user-to-group form"""
+        if not self.current_group_id:
+            self.show_notification("Select a game group first.", "error")
+            return
+
+        form_container = document["add-user-form-container"]
+        if not form_container:
+            return
+
+        current = self.get_current_group()
+        group_name = current.get("name", "") if current else ""
+
+        # Populate the dropdown with accounts that are not already members.
+        form_container.innerHTML = "<p>Loading users...</p>"
+
+        def on_complete(req):
+            if req.status != 200:
+                form_container.innerHTML = ""
+                self.show_notification("Failed to load users.", "error")
+                return
+
+            response = json.loads(req.text)
+            all_users = response.get("users", [])
+            member_emails = {u.get("email") for u in self.current_users}
+            candidates = [
+                u for u in all_users if u.get("email") not in member_emails
+            ]
+
+            if not candidates:
+                form_container.innerHTML = (
+                    "<p>All existing users are already members of this "
+                    "group.</p>"
+                )
+                return
+
+            options_html = ""
+            for user in candidates:
+                options_html += (
+                    f'<option value="{user.get("email", "")}">'
+                    f"{user.get('username', '')} ({user.get('email', '')})"
+                    "</option>"
+                )
+
+            form_html = f"""
+            <div class="add-user-form">
+                <h3>Add Existing User to Group: {group_name}</h3>
+                <p>The user must already have an account; this only grants membership.</p>
+                <form id="add-existing-user-form">
+                    <div class="form-group">
+                        <label for="existing-user-select">User:</label>
+                        <select id="existing-user-select" name="email">{options_html}</select>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="submit-btn">Add to Group</button>
+                        <button type="button" id="cancel-add-existing-user" class="submit-btn" style="margin-left: 1rem;">Cancel</button>
+                    </div>
+                </form>
+            </div>
+            """
+
+            form_container.innerHTML = form_html
+
+            bind_add_existing_user_form()
+
+        def bind_add_existing_user_form():
+            add_form = document["add-existing-user-form"]
+            if add_form:
+                add_form.bind(
+                    "submit", lambda e: self.handle_add_existing_user_submit(e)
+                )
+
+            cancel_btn = document["cancel-add-existing-user"]
+            if cancel_btn:
+                cancel_btn.bind(
+                    "click", lambda e: self.hide_add_existing_user_form()
+                )
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/admin/user?limit=1000", True)
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send()
+
+    def handle_add_existing_user_submit(self, event):
+        """Handle add-existing-user-to-group form submission"""
+        event.preventDefault()
+
+        email = document["existing-user-select"].value.strip()
+        if not email:
+            self.show_notification("Please choose a user.", "error")
+            return
+
+        def on_complete(req):
+            if req.status == 200:
+                self.show_notification(
+                    f"User '{email}' added to the group!", "success"
+                )
+                self.hide_add_existing_user_form()
+                self.load_game_groups()
+            else:
+                try:
+                    error = json.loads(req.text)
+                    self.show_notification(
+                        f"Failed to add user to group: {error.get('detail', 'Unknown error')}",
+                        "error",
+                        5000,
+                    )
+                except Exception:
+                    self.show_notification(
+                        f"Failed to add user to group. Status: {req.status}",
+                        "error",
+                        5000,
+                    )
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open(
+            "POST",
+            f"{BASE_URL}/api/v1/admin/game-group/{self.current_group_id}/user",
+            True,
+        )
+        req.set_header("Content-Type", "application/json")
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send(json.dumps({"email": email}))
+
+    def remove_selected_from_group(self):
+        """Remove selected users from the current group (accounts are kept)"""
+        if not self.current_group_id:
+            self.show_notification("Select a game group first.", "error")
+            return
+
+        selected_users = self.get_selected_users()
+        if not selected_users:
+            self.show_notification(
+                "Please select at least one user to remove from the group.",
+                "error",
+            )
+            return
+
+        current = self.get_current_group()
+        group_name = current.get("name", "") if current else ""
+        usernames = ", ".join([u["username"] for u in selected_users])
+        count = len(selected_users)
+        confirm_msg = (
+            f"Remove {count} user(s) from game group '{group_name}'?\n\n"
+            f"Users: {usernames}\n\nTheir accounts are kept."
+        )
+        if not window.confirm(confirm_msg):
+            return
+
+        removed_count = 0
+        failed_removals = []
+        total = len(selected_users)
+
+        def remove_user(email):
+            nonlocal removed_count, failed_removals
+
+            def on_complete(req):
+                nonlocal removed_count, failed_removals
+
+                if req.status == 200:
+                    removed_count += 1
+                else:
+                    failed_removals.append(f"{email}: Status {req.status}")
+
+                if removed_count + len(failed_removals) == total:
+                    if removed_count > 0 and not failed_removals:
+                        self.show_notification(
+                            f"Removed {removed_count} user(s) from the group.",
+                            "success",
+                        )
+                    elif removed_count > 0:
+                        self.show_notification(
+                            f"Removed {removed_count} user(s). Failed: {len(failed_removals)}",
+                            "error",
+                            5000,
+                        )
+                    else:
+                        self.show_notification(
+                            f"Failed to remove users from the group. {failed_removals[0] if failed_removals else ''}",
+                            "error",
+                            5000,
+                        )
+                    self.load_game_groups()
+
+            req = ajax.Ajax()
+            req.bind("complete", on_complete)
+            req.open(
+                "DELETE",
+                f"{BASE_URL}/api/v1/admin/game-group/{self.current_group_id}/user/{email}",
+                True,
+            )
+            req.set_header(
+                "Authorization", f"Bearer {storage.get('auth_token','')}"
+            )
+            req.send()
+
+        for user in selected_users:
+            remove_user(user["email"])

@@ -480,8 +480,10 @@ class DatabaseDefinition:
         """
         memberships = [
             (
+                # is_groups_admin is seeded for this account only; it gates game
+                # group administration (see AuthDependencies.require_groups_admin).
                 {"game_group_id": default_group_id, "user_email": "marklesh@yahoo.com"},
-                {"authorizations": "is_contributor,is_admin,is_viewer"},
+                {"authorizations": "is_contributor,is_admin,is_viewer,is_groups_admin"},
             ),
             (
                 {"game_group_id": default_group_id, "user_email": "dlesh@distributedworks.com"},

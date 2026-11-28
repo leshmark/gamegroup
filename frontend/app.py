@@ -33,6 +33,10 @@ class App:
         # Create game night component
         self.game_night = GameNight(self.current_user)
 
+        # Give the admin panel the signed-in user's authorizations so it can
+        # gate the game-group management controls (is_groups_admin permission).
+        self.user_admin.current_user = self.current_user
+
         # Create navigation with all dependencies ready
         self.navigation = Navigation(
             self.current_user,
