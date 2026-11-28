@@ -126,8 +126,10 @@ class AdminRouter:
 
     def _get_users(self, limit, offset, sort_by, sort_order, filter_criteria, current_user):
         try:
+            # View over users + game_group_users so each row still carries a
+            # comma-separated ``authorizations`` string for the frontend.
             users = self.db_service.read_table(
-                table_name="users",
+                table_name="users_with_authorizations",
                 filter_criteria=filter_criteria,
                 columns=None,
                 sort_by=sort_by,
@@ -136,7 +138,9 @@ class AdminRouter:
                 offset=offset,
             )
             count = self.db_service.read_table(
-                table_name="users", filter_criteria=filter_criteria, count_only=True
+                table_name="users_with_authorizations",
+                filter_criteria=filter_criteria,
+                count_only=True,
             )
             return {"users": users, "count": count}
         except Exception as e:
@@ -160,7 +164,6 @@ class AdminRouter:
                 {"username": user.username},
                 {
                     "email": user.email,
-                    "authorizations": authorizations_str,
                 },
             )
 
@@ -172,6 +175,37 @@ class AdminRouter:
                 )
 
             user_id = successful_ids[0]
+
+            # Authorizations live on the game_group_users membership row; until
+            # the group selector lands, they are maintained on the Default
+            # group (which every user belongs to).
+            default_group = self.db_service.read_table(
+                table_name="game_groups",
+                filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
+                columns=["id"],
+            )
+            if not default_group:
+                raise HTTPException(
+                    status_code=500, detail="Default game group is missing"
+                )
+
+            membership_record = (
+                {
+                    "game_group_id": default_group[0]["id"],
+                    "user_email": user.email,
+                },
+                {"authorizations": authorizations_str},
+            )
+
+            _, membership_errors = self.db_service.upsert_records(
+                "game_group_users", [membership_record]
+            )
+
+            if membership_errors:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to upsert user authorizations: {membership_errors[0]['error']}",
+                )
             return {
                 "message": "User upserted successfully",
                 "user_id": user_id,
@@ -185,6 +219,19 @@ class AdminRouter:
 
     def _delete_user(self, username: str, current_user: dict):
         try:
+            # Membership rows carry the user's authorizations and are soft-linked
+            # by email; remove them alongside the account so a re-added user with
+            # the same email does not inherit stale authorizations.
+            user_rows = self.db_service.read_table(
+                table_name="users",
+                filter_criteria=[{"col": "username", "op": "=", "val": username}],
+                columns=["email"],
+            )
+            if user_rows:
+                self.db_service.delete_records(
+                    "game_group_users", [{"user_email": user_rows[0]["email"]}]
+                )
+
             successful_ids, errors = self.db_service.delete_records("users", [{"username": username}])
 
             if errors:

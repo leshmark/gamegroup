@@ -186,9 +186,11 @@ class AuthService:
         Returns:
             Encoded JWT token string
         """
-        # read from users table and add roles/permissions to JWT if needed
+        # read from the users view (authorizations come from game_group_users)
+        # and add roles/permissions to JWT if needed
         results = self.db_service.read_table(
-            table_name="users", filter_criteria=[{"col": "email", "op": "=", "val": email}]
+            table_name="users_with_authorizations",
+            filter_criteria=[{"col": "email", "op": "=", "val": email}],
         )
         user_data = results[0] if results else None
 

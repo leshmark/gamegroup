@@ -32,6 +32,12 @@ class DatabaseDefinition:
         self.create_game_groups_table()
         self.Initialize_game_groups_table()
         self.create_game_group_users_table()
+        # Authorizations live on the group membership row; the Default group id
+        # is needed both to migrate the legacy users.authorizations column and
+        # to seed the default memberships.
+        default_group_id = self.get_default_game_group_id()
+        self.migrate_authorizations_to_game_group_users(default_group_id)
+        self.Initialize_game_group_users_table(default_group_id)
         self.create_game_votes_table()
         self.create_game_night_sessions_table()
         self.create_game_night_comments_table()
@@ -41,12 +47,13 @@ class DatabaseDefinition:
         self.migrate_games_played_to_external_ids()
         self.migrate_timestamp_columns_to_timestamptz()
         # game_group_id soft-link columns + backfill existing rows to Default.
-        default_group_id = self.get_default_game_group_id()
         self.add_game_group_id_columns_if_missing(default_group_id)
         # Move owner / contributor_email / favorited_by off games into games_users.
         self.migrate_game_user_links_to_games_users()
         # Read-compatibility view exposing the moved user fields alongside games.
         self.create_games_with_users_view()
+        # Read-compatibility view exposing the moved authorizations alongside users.
+        self.create_users_with_authorizations_view()
         self.logger.info("Database schema initialization complete.")
 
     def create_auth_links_table(self):
@@ -156,7 +163,6 @@ class DatabaseDefinition:
             external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
             username VARCHAR(255) UNIQUE NOT NULL,
             email VARCHAR(255) UNIQUE NOT NULL,
-            authorizations TEXT,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
@@ -197,31 +203,27 @@ class DatabaseDefinition:
             conn.close()
 
     def Initialize_users_table(self):
-        """Initialize the users table with default users"""
+        """Initialize the users table with default users.
+
+        Authorizations are not seeded here — they live on the
+        ``game_group_users`` membership row (see
+        Initialize_game_group_users_table).
+        """
         # Format: List of tuples (key_fields, update_fields)
         # key_fields are used to find existing records (email is unique)
         # update_fields contain the values to insert/update
         users = [
             (
                 {"email": "marklesh@yahoo.com"},  # key fields to locate record
-                {
-                    "username": "lesh",
-                    "authorizations": "is_contributor,is_admin,is_viewer",
-                },
+                {"username": "lesh"},
             ),
             (
                 {"email": "dlesh@distributedworks.com"},
-                {
-                    "username": "dlesh",
-                    "authorizations": "is_contributor,is_viewer",
-                },
+                {"username": "dlesh"},
             ),
             (
                 {"email": "mer.alialy@gmail.com"},
-                {
-                    "username": "mer",
-                    "authorizations": "is_contributor,is_viewer",
-                },
+                {"username": "mer"},
             ),
         ]
         successful_ids, errors = self.db_service.upsert_records("users", users)
@@ -434,11 +436,16 @@ class DatabaseDefinition:
         ``game_group_id`` is a soft link to game_groups.id and ``user_email`` a
         soft link to users.email — no FK constraints anywhere.  Insert-or-delete
         only, so there is no ``updated_at``.
+
+        ``authorizations`` (comma-separated ``is_viewer`` / ``is_contributor`` /
+        ``is_admin``) moved here from ``users``: authorizations are scoped per
+        game group, one value per membership row.
         """
         create_table_query = """
         CREATE TABLE IF NOT EXISTS game_group_users (
             game_group_id INTEGER NOT NULL,
             user_email VARCHAR(255) NOT NULL,
+            authorizations TEXT,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (game_group_id, user_email)
         );
@@ -457,6 +464,104 @@ class DatabaseDefinition:
             conn.rollback()
             self.logger.error(
                 f"Error creating game_group_users table: {e}", exc_info=True
+            )
+            raise
+        finally:
+            conn.close()
+
+    def Initialize_game_group_users_table(self, default_group_id: int):
+        """Seed Default-group memberships (with authorizations) for the default
+        users, mirroring Initialize_users_table().
+
+        Rows are looked up by the composite PK ``(game_group_id, user_email)``,
+        so re-running initialize() never creates a duplicate.  Seeding the
+        authorizations here on every startup mirrors what Initialize_users_table
+        used to do with ``users.authorizations``.
+        """
+        memberships = [
+            (
+                {"game_group_id": default_group_id, "user_email": "marklesh@yahoo.com"},
+                {"authorizations": "is_contributor,is_admin,is_viewer"},
+            ),
+            (
+                {"game_group_id": default_group_id, "user_email": "dlesh@distributedworks.com"},
+                {"authorizations": "is_contributor,is_viewer"},
+            ),
+            (
+                {"game_group_id": default_group_id, "user_email": "mer.alialy@gmail.com"},
+                {"authorizations": "is_contributor,is_viewer"},
+            ),
+        ]
+        successful_ids, errors = self.db_service.upsert_records(
+            "game_group_users", memberships
+        )
+
+        if errors:
+            self.logger.warning(
+                f"Errors during game group membership initialization: {errors}"
+            )
+
+        self.logger.info(
+            f"Initialized {len(successful_ids)} game group memberships successfully"
+        )
+
+    def migrate_authorizations_to_game_group_users(self, default_group_id: int):
+        """Move ``users.authorizations`` onto the Default group's membership rows.
+
+        Every existing user gets a ``game_group_users`` row in the seeded
+        "Default" group carrying their current authorizations (membership rows
+        may not exist yet — everyone becomes a Default-group member), then the
+        legacy column is dropped from ``users``.
+
+        Idempotent: guarded on the legacy ``authorizations`` column still
+        existing on ``users``.
+        """
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'users'
+                      AND column_name = 'authorizations'
+                    """
+                )
+                if not cursor.fetchone():
+                    return
+
+                cursor.execute(
+                    """
+                    ALTER TABLE game_group_users
+                    ADD COLUMN IF NOT EXISTS authorizations TEXT;
+                    """
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO game_group_users (game_group_id, user_email, authorizations)
+                    SELECT %s, email, authorizations
+                    FROM users
+                    ON CONFLICT (game_group_id, user_email)
+                    DO UPDATE SET authorizations = EXCLUDED.authorizations
+                    """,
+                    (default_group_id,),
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE users
+                    DROP COLUMN IF EXISTS authorizations;
+                    """
+                )
+                conn.commit()
+                self.logger.info(
+                    "Migrated users.authorizations onto game_group_users "
+                    "(Default group) membership rows"
+                )
+        except psycopg2.Error as e:
+            conn.rollback()
+            self.logger.error(
+                f"Error migrating authorizations to game_group_users: {e}",
+                exc_info=True,
             )
             raise
         finally:
@@ -742,6 +847,46 @@ class DatabaseDefinition:
             conn.rollback()
             self.logger.error(
                 f"Error creating games_with_users view: {e}", exc_info=True
+            )
+            raise
+        finally:
+            conn.close()
+
+    def create_users_with_authorizations_view(self):
+        """Create/replace the ``users_with_authorizations`` read view.
+
+        ``users`` no longer stores ``authorizations`` — they live per game group
+        on ``game_group_users``.  Group selection is not part of the UI yet, so
+        the view exposes the union of a user's authorizations across all their
+        memberships as the same comma-separated string the REST layer and JWT
+        already use.  Reads (admin user list, JWT creation) go through the view;
+        writes target ``users`` + ``game_group_users`` directly.
+        """
+        create_view_query = """
+        CREATE OR REPLACE VIEW users_with_authorizations AS
+        SELECT
+            u.*,
+            (
+                SELECT string_agg(DISTINCT trim(tok), ',' ORDER BY trim(tok))
+                FROM game_group_users ggu
+                CROSS JOIN LATERAL unnest(string_to_array(ggu.authorizations, ',')) AS tok
+                WHERE ggu.user_email = u.email
+                  AND ggu.authorizations IS NOT NULL
+                  AND trim(tok) <> ''
+            ) AS authorizations
+        FROM users u
+        """
+
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(create_view_query)
+                conn.commit()
+                self.logger.info("users_with_authorizations view created successfully")
+        except psycopg2.Error as e:
+            conn.rollback()
+            self.logger.error(
+                f"Error creating users_with_authorizations view: {e}", exc_info=True
             )
             raise
         finally:
