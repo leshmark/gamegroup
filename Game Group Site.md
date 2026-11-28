@@ -984,7 +984,8 @@ rectangle "Game Groups & Game Night (scoped per group)" as game_groups_rect {
     ' note right of game_group_users
     '     idx: user_email.
     '     authorizations: comma-separated is_viewer /
-    '     is_contributor / is_admin, scoped per group;
+    '     is_contributor / is_admin / is_groups_admin,
+    '     scoped per group;
     '     users_with_authorizations VIEW exposes the
     '     cross-group union for the REST layer / JWT.
     ' end note
@@ -1063,21 +1064,23 @@ game_groups }o....o{ game_night_comments : "id → game_group_id"
 #### Notes on the current schema
 1. **No real FK constraints exist** — every relationship is a soft link on email or UUID columns, and the REST layer deletes dependents in code (`delete_game_dependencies` removes a game's `game_votes` and `games_users` rows before deleting the game).
 2. **`games_json` is a raw BGG scrape cache** keyed by `bgg_id`; it is not linked to `games` by a key, only by BGG identity.
-3. **`game_groups` / `game_group_users`** hold group membership, and `game_votes`, `game_night_sessions`, `game_night_comments` each carry `game_group_id INTEGER NOT NULL DEFAULT 1` — the id of the seeded "Default" group, which every current row belongs to. `game_group_users.authorizations` (moved off `users`) stores the comma-separated `is_viewer` / `is_contributor` / `is_admin` roles **per group**; the `users_with_authorizations` VIEW exposes the cross-group union as the same comma-separated string the REST layer and JWT already consume, and writes go to `users` + `game_group_users` (the admin router maintains the Default group's row until the group selector lands).
+3. **`game_groups` / `game_group_users`** hold group membership, and `game_votes`, `game_night_sessions`, `game_night_comments` each carry `game_group_id INTEGER NOT NULL DEFAULT 1` — the id of the seeded "Default" group, which every current row belongs to. `game_group_users.authorizations` (moved off `users`) stores the comma-separated `is_viewer` / `is_contributor` / `is_admin` / `is_groups_admin` roles **per group**
+(`is_groups_admin` gates game group administration — see `AuthDependencies.require_groups_admin`); the `users_with_authorizations` VIEW exposes the cross-group union as the same comma-separated string the JWT consumes, and writes go to `users` + `game_group_users` (the admin router writes the selected group's row; requests without a group fall back to Default).
 4. **`games_users` holds every game↔user association** — one row per (game, user, role) with role `owner` / `contributor` / `favorite` (`CHECK chk_games_users_role`); `games` itself has no user columns. The `games_with_users` VIEW exposes the API shape (`g.*` + scalar `owner`, `contributors TEXT[]`, `favorited_by TEXT[]`, scalar `contributor_email`) so the frontend is unchanged; reads (grid, search, CSV) go through the view, writes go to `games` + `games_users` via `replace_games_users_role` / `add_games_users_contributor`.
 5. **`game_votes` uniqueness is enforced** by `idx_game_votes_group_user_game UNIQUE(game_group_id, user_email, game_external_id)`; `vote_service._add_vote` upserts on that key (refreshing `created_at`) instead of inserting a duplicate.
 6. **`games.next_play_vote_count` does not exist** — the Play Next count is computed from `game_votes` at query time.
-7. **`users` is seeded** with the three default accounts in `Initialize_users_table()`, their Default-group memberships (with authorizations) in `Initialize_game_group_users_table()`, and the "Default" `game_groups` row is seeded by `Initialize_game_groups_table()`; `auth_links` holds one-time magic-link tokens with `expires_at` / `used` flags, and `users.pin_hash` backs the reusable-link + PIN login path.
+7. **`users` is seeded** with the three default accounts in `Initialize_users_table()`, their Default-group memberships (with authorizations) in `Initialize_game_group_users_table()` — where `is_groups_admin` is seeded for `marklesh@yahoo.com` only, and the "Default" `game_groups` row is seeded by `Initialize_game_groups_table()`; `auth_links` holds one-time magic-link tokens with `expires_at` / `used` flags, and `users.pin_hash` backs the reusable-link + PIN login path.
 8. **All timestamps are `TIMESTAMPTZ`** and every entity table carries a `uuidv7()` `external_id`; the junction tables (`games_users`, `game_group_users`) are the only tables without `id`/`external_id` surrogates.
 
 ### Game Group Administration (Proposed Design)
 
-> **Status: proposed — not yet implemented.** Schema support already exists: the
-> `game_groups` and `game_group_users` tables are in place and `game_votes`,
-> `game_night_sessions`, and `game_night_comments` each carry a `game_group_id`
-> soft link (see the Database ERD). Every current row belongs to the seeded
-> "Default" group; only the admin UI and REST surface are missing. This section
-> and its TODOs are pending approval before any code is written.
+> **Status: implemented in dev (branch `group-admin`) — awaiting manual review
+> before rollout to prod.** Schema support already exists: the `game_groups` and
+> `game_group_users` tables are in place and `game_votes`, `game_night_sessions`,
+> and `game_night_comments` each carry a `game_group_id` soft link (see the
+> Database ERD). Every current row belongs to the seeded "Default" group. The
+> admin UI (group selector, group CRUD, membership management, group-scoped user
+> list and vote history) and the REST surface below are now built.
 
 #### Placement
 Group maintenance lives on the existing admin user page (`frontend/user_admin.py`)
@@ -1087,6 +1090,10 @@ group's membership.
 
 #### Admin use case additions
 - **Manage Game Groups**
+    - Group administration requires the `is_groups_admin` authorization (checked by
+      `AuthDependencies.require_groups_admin`); it is seeded only for
+      `marklesh@yahoo.com` in `Initialize_game_group_users_table()`. The frontend
+      hides the New/Edit/Delete Group and Add/Remove membership buttons without it
     - Dropdown selector listing all groups (name + member count), defaulting to "Default"
     - Create a new group: name (required), description (optional)
     - Edit the selected group's name and description
@@ -1100,10 +1107,9 @@ group's membership.
     - "Add User" creates the account **and** adds the new user to the selected group
     - "Delete Selected" keeps its current meaning: deletes the user account globally
       (and cleans up that user's `game_group_users` rows)
-    - "Update Authorizations" and "Get Login Link" stay account-level for now —
-      authorizations live on `game_group_users`, and the admin router reads/writes
-      the union across groups (effectively the "Default" group's row) until the
-      group selector makes them per-group in the UI
+    - "Update Authorizations" edits the selected group's membership row
+      (`UserUpsert.game_group_id`); authorizations are independent per group.
+      "Get Login Link" stays account-level
 
 #### UI behavior (`user_admin.py`)
 - New selector bar above `users-list-container`:
@@ -1121,18 +1127,21 @@ group's membership.
   preselected on page load.
 
 #### Proposed REST API (`/api/v1/admin`, admin access required)
+Group *administration* (create/update/delete groups, add/remove members) requires the
+`is_groups_admin` authorization in addition to `is_admin`; the read-only group endpoints
+stay plain-admin so every admin keeps the selector and per-group user grid.
 - `GET /api/v1/admin/game-group` — list all game groups (`external_id`, `name`,
   `description`, `member_count`)
 - `POST /api/v1/admin/game-group` — upsert a group (`GameGroupUpsert`: optional
-  `external_id` for updates, `name`, `description`; keyed on `name` for creates)
+  `external_id` for updates, `name`, `description`; keyed on `name` for creates) — **is_groups_admin**
 - `DELETE /api/v1/admin/game-group/{group_id}` — delete by external GUID7 id;
-  `409` if the group is non-empty or is "Default"
+  `409` if the group is non-empty or is "Default" — **is_groups_admin**
 - `GET /api/v1/admin/game-group/{group_id}/user` — list the users who are members of
   the group (same user shape as `GET /api/v1/admin/user`)
 - `POST /api/v1/admin/game-group/{group_id}/user` — add an existing user to the group
-  (`GameGroupMemberRequest`: `email`; `404` if the user does not exist)
+  (`GameGroupMemberRequest`: `email`; `404` if the user does not exist) — **is_groups_admin**
 - `DELETE /api/v1/admin/game-group/{group_id}/user/{user_email}` — remove the
-  membership row
+  membership row — **is_groups_admin**
 - `GET /api/v1/admin/vote-history` — gains an optional `game_group_id` query
   parameter (external GUID7 id)
 
@@ -1172,9 +1181,10 @@ group's membership.
 #### Open design questions
 1. Should authorizations ever become per-group (e.g., contributor in one group only)?
    **Decided:** authorizations now live on `game_group_users.authorizations` (one
-   value per membership row). The REST layer still exposes the cross-group union
-   via the `users_with_authorizations` view; making the admin UI edit them
-   per-group is part of this proposed design (group selector).
+   value per membership row). The admin UI lists and edits them per group (the
+   group-scoped user endpoint overrides the view's union with the selected
+   group's values); the cross-group union via `users_with_authorizations` still
+   backs the JWT and the unscoped `/admin/user` endpoint.
 2. Deleting a user account leaves their votes/sessions/comments (soft-linked by
    email) in place today — should user deletion gain the same non-empty guard used
    for group deletion?
@@ -1183,7 +1193,7 @@ group's membership.
 
 ### TODOs
 ##### Functionality
-- [ ] TODO: Add game group maintenance to the admin user page (`user_admin.py`) — see "Game Group Administration (Proposed Design)" above for the full design; awaiting approval before implementation.
+- [x] TODO: Add game group maintenance to the admin user page (`user_admin.py`) — see "Game Group Administration (Proposed Design)" above for the full design; implemented in dev (branch `group-admin`), awaiting manual review before prod rollout.
     - Backend: `GET /api/v1/admin/game-group` — list all groups with `external_id`, `name`, `description`, and `member_count`
     - Backend: `POST /api/v1/admin/game-group` — upsert a group (`GameGroupUpsert` model; optional `external_id` for updates, keyed on `name` for creates)
     - Backend: `DELETE /api/v1/admin/game-group/{group_id}` — delete by external GUID7 id, with a `409` guard when the group still has votes/sessions/comments or is the seeded "Default" group; also remove its `game_group_users` rows

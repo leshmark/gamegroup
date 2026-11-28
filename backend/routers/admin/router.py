@@ -1,8 +1,10 @@
 """Admin routes for user and system administration"""
 
+import uuid
+
 from fastapi import APIRouter, HTTPException, Depends
 
-from .models import UserUpsert
+from .models import GameGroupMemberRequest, GameGroupUpsert, UserUpsert
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 
@@ -16,6 +18,13 @@ class AdminRouter:
     def _build_router(self) -> APIRouter:
         router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
         require_admin = self.auth_dependencies._get_require_admin_dependency()
+        # Group administration (create/update/delete groups, add/remove
+        # members) additionally requires the is_groups_admin authorization; the
+        # read-only group endpoints stay plain-admin so every admin keeps the
+        # group selector and per-group user grid.
+        require_groups_admin = (
+            self.auth_dependencies._get_require_groups_admin_dependency()
+        )
 
         @router.get("/authorization")
         def get_authorizations(current_user: dict = Depends(require_admin)):
@@ -23,9 +32,69 @@ class AdminRouter:
             return self._get_authorizations(current_user)
 
         @router.get("/vote-history")
-        def get_vote_history(current_user: dict = Depends(require_admin)):
-            """Return each game's next-play vote counts for the last 12 calendar weeks."""
-            return self._get_vote_history(current_user)
+        def get_vote_history(
+            game_group_id: str = None,
+            current_user: dict = Depends(require_admin),
+        ):
+            """Return each game's next-play vote counts for the last 12 calendar weeks.
+
+            ``game_group_id`` is the game group's GUID7 external id; when given,
+            only that group's votes are counted.
+            """
+            return self._get_vote_history(current_user, game_group_id)
+
+        @router.get("/game-group")
+        def get_game_groups(current_user: dict = Depends(require_admin)):
+            """List all game groups with their member counts (admin access required)"""
+            return self._get_game_groups(current_user)
+
+        @router.post("/game-group")
+        def upsert_game_group(
+            group: GameGroupUpsert,
+            current_user: dict = Depends(require_groups_admin),
+        ):
+            """Create or update a game group (groups admin access required)"""
+            return self._upsert_game_group(group, current_user)
+
+        @router.delete("/game-group/{group_id}")
+        def delete_game_group(
+            group_id: str,
+            current_user: dict = Depends(require_groups_admin),
+        ):
+            """Delete a game group by GUID7 external id (groups admin access required)"""
+            return self._delete_game_group(group_id, current_user)
+
+        @router.get("/game-group/{group_id}/user")
+        def get_group_users(
+            group_id: str,
+            limit: int = 20,
+            offset: int = 0,
+            sort_by: str = "created_at",
+            sort_order: str = "DESC",
+            current_user: dict = Depends(require_admin),
+        ):
+            """List the users who belong to a game group (admin access required)"""
+            return self._get_group_users(
+                group_id, limit, offset, sort_by, sort_order, current_user
+            )
+
+        @router.post("/game-group/{group_id}/user")
+        def add_group_user(
+            group_id: str,
+            member: GameGroupMemberRequest,
+            current_user: dict = Depends(require_groups_admin),
+        ):
+            """Add an existing user to a game group (groups admin access required)"""
+            return self._add_group_user(group_id, member, current_user)
+
+        @router.delete("/game-group/{group_id}/user/{user_email}")
+        def remove_group_user(
+            group_id: str,
+            user_email: str,
+            current_user: dict = Depends(require_groups_admin),
+        ):
+            """Remove a user from a game group (groups admin access required)"""
+            return self._remove_group_user(group_id, user_email, current_user)
 
         @router.get("/user")
         def get_users(
@@ -62,10 +131,23 @@ class AdminRouter:
         return router
 
     def _get_authorizations(self, current_user: dict):
-        return {"authorizations": ["is_viewer", "is_contributor", "is_admin"]}  # available authorization levels
+        return {
+            "authorizations": [
+                "is_viewer",
+                "is_contributor",
+                "is_admin",
+                "is_groups_admin",
+            ]
+        }  # available authorization levels
 
-    def _get_vote_history(self, current_user: dict):
+    def _get_vote_history(self, current_user: dict, game_group_id: str = None):
         try:
+            # The client addresses groups by GUID7; the soft-link column holds
+            # the internal id.
+            group_internal_id = None
+            if game_group_id:
+                group_internal_id = self._resolve_game_group(game_group_id)["id"]
+
             conn = self.db_service.get_connection()
             try:
                 with conn.cursor() as cursor:
@@ -85,6 +167,7 @@ class AdminRouter:
                                 COUNT(*) AS vote_count
                             FROM game_votes
                             WHERE created_at >= date_trunc('week', CURRENT_DATE) - INTERVAL '11 weeks'
+                              AND (%s::INTEGER IS NULL OR game_group_id = %s)
                             GROUP BY game_external_id, date_trunc('week', created_at)::date
                         )
                         SELECT
@@ -104,7 +187,8 @@ class AdminRouter:
                             AND weekly_votes.week_start = weeks.week_start
                         GROUP BY game.external_id, game.title
                         ORDER BY LOWER(game.title), game.external_id
-                        """
+                        """,
+                        (group_internal_id, group_internal_id),
                     )
                     rows = cursor.fetchall()
             finally:
@@ -119,6 +203,8 @@ class AdminRouter:
                 "weeks": [week["week_start"] for week in weeks],
                 "games": games,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=500, detail=f"Failed to retrieve vote history: {str(e)}"
@@ -157,6 +243,8 @@ class AdminRouter:
                 authorizations.append("is_contributor")
             if user.is_admin:
                 authorizations.append("is_admin")
+            if user.is_groups_admin:
+                authorizations.append("is_groups_admin")
 
             authorizations_str = ",".join(authorizations) if authorizations else ""
 
@@ -176,22 +264,27 @@ class AdminRouter:
 
             user_id = successful_ids[0]
 
-            # Authorizations live on the game_group_users membership row; until
-            # the group selector lands, they are maintained on the Default
-            # group (which every user belongs to).
-            default_group = self.db_service.read_table(
-                table_name="game_groups",
-                filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
-                columns=["id"],
-            )
-            if not default_group:
-                raise HTTPException(
-                    status_code=500, detail="Default game group is missing"
+            # Authorizations live on the game_group_users membership row and
+            # are scoped to the group the admin panel is managing; without a
+            # group in the request they fall back to the Default group (which
+            # every pre-existing user belongs to).
+            if user.game_group_id:
+                target_group = self._resolve_game_group(user.game_group_id)
+            else:
+                default_group = self.db_service.read_table(
+                    table_name="game_groups",
+                    filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
+                    columns=["id", "external_id", "name"],
                 )
+                if not default_group:
+                    raise HTTPException(
+                        status_code=500, detail="Default game group is missing"
+                    )
+                target_group = default_group[0]
 
             membership_record = (
                 {
-                    "game_group_id": default_group[0]["id"],
+                    "game_group_id": target_group["id"],
                     "user_email": user.email,
                 },
                 {"authorizations": authorizations_str},
@@ -247,6 +340,289 @@ class AdminRouter:
             raise
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete user: {str(e)}")
+
+    # ------------------------------------------------------------------
+    # Game group administration
+    # ------------------------------------------------------------------
+
+    def _resolve_game_group(self, group_external_id: str):
+        """Look up a game group by GUID7 external id; 404 if it doesn't exist."""
+        try:
+            uuid.UUID(str(group_external_id))
+        except ValueError:
+            raise HTTPException(
+                status_code=404, detail=f"Game group '{group_external_id}' not found"
+            )
+        rows = self.db_service.read_table(
+            table_name="game_groups",
+            filter_criteria=[
+                {"col": "external_id", "op": "=", "val": group_external_id}
+            ],
+            columns=["id", "external_id", "name"],
+        )
+        if not rows:
+            raise HTTPException(
+                status_code=404, detail=f"Game group '{group_external_id}' not found"
+            )
+        return rows[0]
+
+    def _get_game_groups(self, current_user: dict):
+        try:
+            groups = self.db_service.read_table(
+                table_name="game_groups",
+                columns=["id", "external_id", "name", "description"],
+                sort_by="name",
+                sort_order="ASC",
+            )
+            for group in groups:
+                group["member_count"] = self.db_service.read_table(
+                    table_name="game_group_users",
+                    filter_criteria=[
+                        {"col": "game_group_id", "op": "=", "val": group["id"]}
+                    ],
+                    count_only=True,
+                )
+                group.pop("id", None)
+            return {"game_groups": groups, "count": len(groups)}
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to retrieve game groups: {str(e)}"
+            )
+
+    def _upsert_game_group(self, group: GameGroupUpsert, current_user: dict):
+        try:
+            if group.external_id:
+                existing = self._resolve_game_group(group.external_id)
+                # name is UNIQUE; reject a rename that collides with another group
+                clashes = self.db_service.read_table(
+                    table_name="game_groups",
+                    filter_criteria=[
+                        {"col": "name", "op": "=", "val": group.name},
+                        {"col": "external_id", "op": "!=", "val": existing["external_id"]},
+                    ],
+                    columns=["external_id"],
+                )
+                if clashes:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"A game group named '{group.name}' already exists",
+                    )
+                record = (
+                    {"external_id": existing["external_id"]},
+                    {"name": group.name, "description": group.description or ""},
+                )
+            else:
+                # Creates are keyed on name (UNIQUE), which also makes the seed
+                # of the Default group idempotent.
+                record = (
+                    {"name": group.name},
+                    {"description": group.description or ""},
+                )
+
+            successful_ids, errors = self.db_service.upsert_records(
+                "game_groups", [record]
+            )
+            if errors:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to upsert game group: {errors[0]['error']}",
+                )
+            return {
+                "message": "Game group upserted successfully",
+                "group_id": successful_ids[0],
+                "name": group.name,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to upsert game group: {str(e)}"
+            )
+
+    def _delete_game_group(self, group_id: str, current_user: dict):
+        try:
+            group = self._resolve_game_group(group_id)
+            if group["name"] == "Default":
+                raise HTTPException(
+                    status_code=409, detail="Cannot delete the Default game group"
+                )
+
+            # Groups are soft-linked, so deleting one would orphan (or silently
+            # re-home) its activity; require it be emptied or moved first.
+            activity_tables = (
+                "game_votes",
+                "game_night_sessions",
+                "game_night_comments",
+            )
+            activity_count = 0
+            for table in activity_tables:
+                activity_count += self.db_service.read_table(
+                    table_name=table,
+                    filter_criteria=[
+                        {"col": "game_group_id", "op": "=", "val": group["id"]}
+                    ],
+                    count_only=True,
+                )
+            if activity_count:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Cannot delete game group '{group['name']}': it still has "
+                        f"{activity_count} activity record(s)"
+                    ),
+                )
+
+            # Membership rows are soft-linked by internal id; clear them first
+            # (a group with no members is not an error).
+            self.db_service.delete_records(
+                "game_group_users", [{"game_group_id": group["id"]}]
+            )
+
+            successful_ids, errors = self.db_service.delete_records(
+                "game_groups", [group["external_id"]]
+            )
+            if errors:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to delete game group: {errors[0]['error']}",
+                )
+            return {
+                "message": f"Game group '{group['name']}' deleted successfully",
+                "group_id": group["external_id"],
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to delete game group: {str(e)}"
+            )
+
+    def _get_group_users(self, group_id, limit, offset, sort_by, sort_order, current_user):
+        try:
+            group = self._resolve_game_group(group_id)
+            memberships = self.db_service.read_table(
+                table_name="game_group_users",
+                filter_criteria=[
+                    {"col": "game_group_id", "op": "=", "val": group["id"]}
+                ],
+                columns=["user_email", "authorizations"],
+            )
+            auth_by_email = {
+                m["user_email"]: (m.get("authorizations") or "")
+                for m in memberships
+            }
+            emails = list(auth_by_email)
+            if not emails:
+                return {"users": [], "count": 0}
+
+            # Two-step listing: the junction table gives the member emails, then
+            # the users view supplies the rows.  The view's ``authorizations``
+            # is the union across groups; replace it with this group's own
+            # per-membership values so edits are group-independent.
+            filter_criteria = [{"col": "email", "op": "IN", "val": emails}]
+            users = self.db_service.read_table(
+                table_name="users_with_authorizations",
+                filter_criteria=filter_criteria,
+                sort_by=sort_by,
+                sort_order=sort_order.upper(),
+                limit=limit,
+                offset=offset,
+            )
+            for user in users:
+                user["authorizations"] = auth_by_email.get(user.get("email"), "")
+            count = self.db_service.read_table(
+                table_name="users_with_authorizations",
+                filter_criteria=filter_criteria,
+                count_only=True,
+            )
+            return {"users": users, "count": count}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to retrieve game group users: {str(e)}"
+            )
+
+    def _add_group_user(self, group_id: str, member: GameGroupMemberRequest, current_user: dict):
+        try:
+            group = self._resolve_game_group(group_id)
+
+            user_rows = self.db_service.read_table(
+                table_name="users",
+                filter_criteria=[{"col": "email", "op": "=", "val": member.email}],
+                columns=["email"],
+            )
+            if not user_rows:
+                raise HTTPException(
+                    status_code=404, detail=f"User with email '{member.email}' not found"
+                )
+
+            existing = self.db_service.read_table(
+                table_name="game_group_users",
+                filter_criteria=[
+                    {"col": "game_group_id", "op": "=", "val": group["id"]},
+                    {"col": "user_email", "op": "=", "val": member.email},
+                ],
+                columns=["user_email"],
+            )
+            if existing:
+                return {
+                    "message": f"User '{member.email}' is already a member of game group '{group['name']}'",
+                    "group_id": group["external_id"],
+                    "email": member.email,
+                }
+
+            record = (
+                {"game_group_id": group["id"], "user_email": member.email},
+                {"authorizations": ""},
+            )
+            _, errors = self.db_service.upsert_records("game_group_users", [record])
+            if errors:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to add user to game group: {errors[0]['error']}",
+                )
+            return {
+                "message": f"User '{member.email}' added to game group '{group['name']}'",
+                "group_id": group["external_id"],
+                "email": member.email,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to add user to game group: {str(e)}"
+            )
+
+    def _remove_group_user(self, group_id: str, user_email: str, current_user: dict):
+        try:
+            group = self._resolve_game_group(group_id)
+            successful_ids, errors = self.db_service.delete_records(
+                "game_group_users",
+                [{"game_group_id": group["id"], "user_email": user_email}],
+            )
+            if errors:
+                error_detail = errors[0]["error"]
+                if "No record found" in error_detail:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"User '{user_email}' is not a member of game group '{group['name']}'",
+                    )
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to remove user from game group: {error_detail}",
+                )
+            return {
+                "message": f"User '{user_email}' removed from game group '{group['name']}'",
+                "group_id": group["external_id"],
+                "email": user_email,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to remove user from game group: {str(e)}"
+            )
 
 
 _handler = AdminRouter()

@@ -102,6 +102,24 @@ class AuthDependencies:
 
         return dependency
 
+    def require_groups_admin(self, current_user: dict):
+        """Dependency to verify user has game group administration access"""
+        if "is_groups_admin" not in current_user.get("authorizations", []):
+            raise HTTPException(
+                status_code=403, detail="Groups admin access required"
+            )
+        return current_user
+
+    def _get_require_groups_admin_dependency(self):
+        """Helper to create a dependency for require_groups_admin"""
+
+        def dependency(
+            current_user: dict = Depends(self._get_current_user_dependency()),
+        ):
+            return self.require_groups_admin(current_user)
+
+        return dependency
+
     def require_viewer(self, current_user: dict):
         """Dependency to verify user has viewer access"""
         authorizations = current_user.get("authorizations", [])

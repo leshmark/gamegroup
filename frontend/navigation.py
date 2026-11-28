@@ -104,7 +104,7 @@ class Navigation:
             if hash_value == "admin":
                 if self.has_authorization("is_admin"):
                     target[0].style.display = "block"
-                    self.user_admin.load_users()
+                    self.user_admin.load_game_groups()
                 else:
                     self.redirect_to_about()
 
