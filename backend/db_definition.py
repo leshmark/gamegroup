@@ -800,7 +800,8 @@ class DatabaseDefinition:
         ``games`` no longer stores owner / contributor_email / favorited_by, so
         the read side of the REST layer resolves them from ``games_users`` here.
         The view keeps the existing API shape (scalar ``owner`` /
-        ``contributor_email``, array ``favorited_by`` / ``contributors``) while
+        ``contributor_email``, array ``favorited_by`` / ``contributors``) and
+        adds ``owner_email`` (the owner resolved to a real email address) while
         the junction table stays the single source of truth.  Reads go through
         the view; writes still target ``games`` + ``games_users`` directly.
         """
@@ -835,7 +836,24 @@ class DatabaseDefinition:
                   AND gu.role = 'contributor'
                 ORDER BY gu.created_at DESC, gu.user_email
                 LIMIT 1
-            ) AS contributor_email
+            ) AS contributor_email,
+            (
+                -- games_users rows historically store usernames (with case
+                -- drift) in user_email; resolve to the real email via users
+                -- so group-membership filters match. Falls back to the raw
+                -- value when it already is an email or has no users row.
+                -- Appended last: CREATE OR REPLACE VIEW can only add columns
+                -- at the end.
+                SELECT COALESCE(u.email, gu.user_email)
+                FROM games_users gu
+                LEFT JOIN users u
+                    ON u.email = gu.user_email
+                    OR lower(u.username) = lower(gu.user_email)
+                WHERE gu.game_external_id = g.external_id
+                  AND gu.role = 'owner'
+                ORDER BY gu.created_at, gu.user_email
+                LIMIT 1
+            ) AS owner_email
         FROM games g
         """
 

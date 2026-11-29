@@ -177,6 +177,11 @@ class GamesGrid(VoteMixin):
             url += f"&filter_criteria={urllib.parse.quote(computed_filter)}"
         if self.search_query:
             url += f"&search={urllib.parse.quote(self.search_query)}"
+        # Scope the library to the nav-selected game group (owners who are
+        # members of that group); persisted by the nav group switcher.
+        gid = storage.get("game_group_id", "")
+        if gid:
+            url += f"&game_group_id={gid}"
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
