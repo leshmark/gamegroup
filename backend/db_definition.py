@@ -1,3 +1,5 @@
+import os
+
 import psycopg2
 import logging
 
@@ -31,6 +33,8 @@ class DatabaseDefinition:
         # land in the Default group deterministically).
         self.create_game_groups_table()
         self.Initialize_game_groups_table()
+        self.add_game_group_image_columns_if_missing()
+        self.seed_default_group_image()
         self.create_game_group_users_table()
         # Authorizations live on the group membership row; the Default group id
         # is needed both to migrate the legacy users.authorizations column and
@@ -424,6 +428,73 @@ class DatabaseDefinition:
                         "Initialize_game_groups_table() must run first"
                     )
                 return row[0]
+        finally:
+            conn.close()
+
+    def add_game_group_image_columns_if_missing(self):
+        """Add the per-group logo columns to game_groups (idempotent).
+
+        ``image`` holds the uploaded logo bytes (BYTEA);
+        ``image_content_type`` records the MIME type and doubles as the
+        "has an image" flag the list endpoints expose without shipping the
+        bytes themselves.
+        """
+        alter_queries = """
+        ALTER TABLE game_groups ADD COLUMN IF NOT EXISTS image BYTEA;
+        ALTER TABLE game_groups ADD COLUMN IF NOT EXISTS image_content_type VARCHAR(64);
+        """
+
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(alter_queries)
+                conn.commit()
+                self.logger.info("game_groups image columns ensured")
+        except psycopg2.Error as e:
+            conn.rollback()
+            self.logger.error(
+                f"Error adding game_groups image columns: {e}", exc_info=True
+            )
+            raise
+        finally:
+            conn.close()
+
+    def seed_default_group_image(self):
+        """Initialize the Default group's image to the site logo.
+
+        Runs only when the Default group has no image yet, so a
+        groups-admin upload survives later initializations.  The asset ships
+        with the backend image (a copy of the frontend site logo).
+        """
+        logo_path = os.path.join(os.path.dirname(__file__), "default_group_logo.png")
+        if not os.path.exists(logo_path):
+            self.logger.warning(f"Default group logo asset missing: {logo_path}")
+            return
+        with open(logo_path, "rb") as fh:
+            logo_bytes = fh.read()
+
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE game_groups
+                    SET image = %s, image_content_type = 'image/png'
+                    WHERE name = 'Default' AND image IS NULL
+                    """,
+                    (psycopg2.Binary(logo_bytes),),
+                )
+                conn.commit()
+                if cursor.rowcount:
+                    self.logger.info(
+                        "Seeded Default game group image from the site logo"
+                    )
+        except psycopg2.Error as e:
+            conn.rollback()
+            self.logger.error(
+                f"Error seeding Default group image: {e}", exc_info=True
+            )
+            raise
         finally:
             conn.close()
 

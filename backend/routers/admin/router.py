@@ -1,12 +1,29 @@
 """Admin routes for user and system administration"""
 
+import base64
 import uuid
 
+import psycopg2
 from fastapi import APIRouter, HTTPException, Depends
 
-from .models import GameGroupMemberRequest, GameGroupUpsert, UserUpsert
+from .models import (
+    GameGroupImageUpload,
+    GameGroupMemberRequest,
+    GameGroupUpsert,
+    UserUpsert,
+)
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
+
+# Uploaded group logos: size cap and the formats whose magic bytes we accept.
+# The declared MIME type is only a claim; the signature check is what counts.
+MAX_GROUP_IMAGE_BYTES = 5 * 1024 * 1024
+GROUP_IMAGE_SIGNATURES = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+    "image/webp": (b"RIFF",),  # plus "WEBP" at offset 8, checked separately
+}
 
 
 class AdminRouter:
@@ -55,6 +72,15 @@ class AdminRouter:
         ):
             """Create or update a game group (groups admin access required)"""
             return self._upsert_game_group(group, current_user)
+
+        @router.post("/game-group/{group_id}/image")
+        def upload_game_group_image(
+            group_id: str,
+            upload: GameGroupImageUpload,
+            current_user: dict = Depends(require_groups_admin),
+        ):
+            """Upload/replace a game group's logo image (groups admin access required)"""
+            return self._upload_game_group_image(group_id, upload)
 
         @router.delete("/game-group/{group_id}")
         def delete_game_group(
@@ -370,7 +396,13 @@ class AdminRouter:
         try:
             groups = self.db_service.read_table(
                 table_name="game_groups",
-                columns=["id", "external_id", "name", "description"],
+                columns=[
+                    "id",
+                    "external_id",
+                    "name",
+                    "description",
+                    "image_content_type",
+                ],
                 sort_by="name",
                 sort_order="ASC",
             )
@@ -382,6 +414,9 @@ class AdminRouter:
                     ],
                     count_only=True,
                 )
+                # Presence flag only — the bytes themselves are served by the
+                # dedicated image endpoint, never shipped in list payloads.
+                group["has_image"] = bool(group.pop("image_content_type", None))
                 group.pop("id", None)
             return {"game_groups": groups, "count": len(groups)}
         except Exception as e:
@@ -437,6 +472,83 @@ class AdminRouter:
         except Exception as e:
             raise HTTPException(
                 status_code=500, detail=f"Failed to upsert game group: {str(e)}"
+            )
+
+    def _upload_game_group_image(self, group_id: str, upload: GameGroupImageUpload):
+        try:
+            group = self._resolve_game_group(group_id)
+
+            content_type = (upload.content_type or "").strip().lower()
+            if content_type not in GROUP_IMAGE_SIGNATURES:
+                raise HTTPException(
+                    status_code=415,
+                    detail=(
+                        f"Unsupported image type '{content_type}'; "
+                        "allowed: " + ", ".join(sorted(GROUP_IMAGE_SIGNATURES))
+                    ),
+                )
+
+            try:
+                data = base64.b64decode(upload.image_base64, validate=True)
+            except Exception:
+                raise HTTPException(
+                    status_code=400, detail="image_base64 is not valid base64"
+                )
+
+            if not data:
+                raise HTTPException(status_code=400, detail="Image is empty")
+            if len(data) > MAX_GROUP_IMAGE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=(
+                        f"Image exceeds the "
+                        f"{MAX_GROUP_IMAGE_BYTES // (1024 * 1024)} MB limit"
+                    ),
+                )
+
+            # Sniff the actual format; the declared MIME type must match.
+            if content_type == "image/webp":
+                matches = data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+            else:
+                matches = any(
+                    data.startswith(sig)
+                    for sig in GROUP_IMAGE_SIGNATURES[content_type]
+                )
+            if not matches:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Image content does not match its declared type",
+                )
+
+            # BYTEA can't ride the generic upsert (its values are inlined as
+            # base64-of-text), so write with a parameterized query instead.
+            conn = self.db_service.get_connection()
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        UPDATE game_groups
+                        SET image = %s,
+                            image_content_type = %s,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s
+                        """,
+                        (psycopg2.Binary(data), content_type, group["id"]),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+            return {
+                "message": "Group image uploaded successfully",
+                "group_id": group["external_id"],
+                "size": len(data),
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to upload group image: {str(e)}"
             )
 
     def _delete_game_group(self, group_id: str, current_user: dict):

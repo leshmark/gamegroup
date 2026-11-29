@@ -1,6 +1,9 @@
 """Authentication routes for user login and verification"""
 
+import uuid
+
 from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi.responses import Response
 import logging
 
 from .models import AuthRequest, VerifyLinkRequest, SetPINRequest, LoginWithPINRequest
@@ -46,6 +49,14 @@ class AuthRouter:
             """List the game groups the authenticated user belongs to (viewer access required). Used by the nav group switcher."""
             return self._get_user_game_groups(current_user)
 
+        # Deliberately unauthenticated: <img> tags cannot send the Bearer
+        # header, and the GUID7 group id is an unguessable capability.  Only
+        # the logo image itself is exposed.
+        @router.get("/game-group/{group_id}/image")
+        def get_game_group_image(group_id: str):
+            """Serve a game group's uploaded logo image."""
+            return self._get_game_group_image(group_id)
+
         @router.post("/action/set-pin")
         def set_pin(set_pin_request: SetPINRequest, current_user: dict = Depends(require_viewer)):
             """Set or reset the PIN for the authenticated user"""
@@ -86,15 +97,51 @@ class AuthRouter:
             groups = self.db_service.read_table(
                 table_name="game_groups",
                 filter_criteria=[{"col": "id", "op": "IN", "val": group_ids}],
-                columns=["external_id", "name", "description"],
+                columns=[
+                    "external_id",
+                    "name",
+                    "description",
+                    "image_content_type",
+                ],
                 sort_by="name",
                 sort_order="ASC",
             )
+            for group in groups:
+                # Presence flag only; the bytes come from the image endpoint.
+                group["has_image"] = bool(group.pop("image_content_type", None))
             return {"game_groups": groups}
         except Exception as e:
             raise HTTPException(
                 status_code=500, detail=f"Failed to retrieve game groups: {str(e)}"
             )
+
+    def _get_game_group_image(self, group_id: str):
+        try:
+            uuid.UUID(str(group_id))
+        except ValueError:
+            raise HTTPException(
+                status_code=404, detail=f"Game group '{group_id}' not found"
+            )
+
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT image, image_content_type FROM game_groups WHERE external_id = %s",
+                    (group_id,),
+                )
+                row = cursor.fetchone()
+        finally:
+            conn.close()
+
+        if not row or row[0] is None:
+            raise HTTPException(status_code=404, detail="No image for this game group")
+
+        return Response(
+            content=bytes(row[0]),
+            media_type=row[1] or "application/octet-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     def _request_auth_link(self, auth_request: AuthRequest, request: Request):
         email = auth_request.email

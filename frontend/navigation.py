@@ -29,6 +29,29 @@ class Navigation:
         self.user_groups = []
         self._groups_loaded = False
         self._group_switcher_bound = False
+        # Fired by the admin UI after a group logo upload so the nav logo
+        # refreshes without a full page reload.
+        window.bind("group-image-updated", lambda e: self._reload_user_groups())
+
+    def _reload_user_groups(self):
+        """Force a re-fetch of the user's groups (picks up logo changes)."""
+        self._groups_loaded = False
+        self._load_user_groups()
+
+    def _update_nav_logo(self, group_id):
+        """Point the nav logo at the selected group's uploaded image,
+        falling back to the site logo when the group has none."""
+        img = document.get(selector="#nav-logo")
+        if not img:
+            return
+        group = next(
+            (g for g in self.user_groups if g.get("external_id") == group_id),
+            None,
+        )
+        if group and group.get("has_image"):
+            img[0].src = f"{BASE_URL}/api/v1/auth/game-group/{group_id}/image"
+        else:
+            img[0].src = "logo.png"
 
     def has_authorization(self, permission):
         """Check if current user has a specific authorization"""
@@ -101,6 +124,7 @@ class Navigation:
         selected = stored if stored in group_ids else group_ids[0]
         select.value = selected
         storage["game_group_id"] = selected
+        self._update_nav_logo(selected)
 
         if not self._group_switcher_bound:
             select.bind("change", self._handle_group_change)
@@ -112,6 +136,7 @@ class Navigation:
         if not group_id:
             return
         storage["game_group_id"] = group_id
+        self._update_nav_logo(group_id)
 
         hash_value = window.location.hash[1:]
         if hash_value == "game-night" and self.game_night:

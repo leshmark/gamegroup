@@ -25,5 +25,13 @@ class GameGroupUpsert(BaseModel):
     description: Optional[str] = None
 
 
+class GameGroupImageUpload(BaseModel):
+    # Logo bytes base64-encoded (no data-URL prefix), sent as JSON so the
+    # Brython frontend can reuse its existing ajax pattern.  The server
+    # validates size and magic bytes before storing.
+    image_base64: str
+    content_type: str = Field(..., min_length=1, max_length=64)
+
+
 class GameGroupMemberRequest(BaseModel):
     email: EmailStr
