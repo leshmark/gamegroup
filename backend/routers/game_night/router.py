@@ -30,14 +30,20 @@ class GameNightRouter:
             limit: int = 10,
             offset: int = 0,
             filter_criteria: str = None,
+            game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
         ):
-            """Retrieve paginated game night sessions in reverse chronological order (viewer access required)"""
+            """Retrieve paginated game night sessions in reverse chronological order (viewer access required).
+            Optionally scope to a game group via its external GUID7 id (?game_group_id=...);
+            when omitted, the Default group is used."""
             try:
                 parsed_filter = DatabaseService.parse_http_filter_criteria(filter_criteria) if filter_criteria else None
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            return self._get_game_night_sessions(limit, offset, current_user, filter_criteria=parsed_filter)
+            group_id = self._resolve_group_internal_id(game_group_id)
+            return self._get_game_night_sessions(
+                limit, offset, current_user, filter_criteria=parsed_filter, game_group_id=group_id
+            )
 
         @router.post("")
         def create_game_night_session(
@@ -50,23 +56,29 @@ class GameNightRouter:
         @router.get("/requested-games")
         def get_requested_games(
             limit: int = 5,
+            game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
         ):
-            """Retrieve the top voted games for next play (viewer access required)"""
-            return self._get_requested_games(limit, current_user)
+            """Retrieve the top voted games for next play (viewer access required).
+            Optionally scope to a game group via its external GUID7 id."""
+            group_id = self._resolve_group_internal_id(game_group_id)
+            return self._get_requested_games(limit, current_user, game_group_id=group_id)
 
         @router.get("/vote-counts")
         def get_vote_counts(
             game_ids: str = None,
+            game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
         ):
             """Retrieve active next-play vote counts per game (viewer access required).
 
             Optionally restrict to specific games via a comma-separated list of
             external GUID7 game ids, e.g. ?game_ids=018f...,0190.... When omitted,
-            all games with active votes are returned.
+            all games with active votes are returned. Optionally scope to a game
+            group via its external GUID7 id (?game_group_id=...).
             """
-            return self._get_vote_counts(game_ids, current_user)
+            group_id = self._resolve_group_internal_id(game_group_id)
+            return self._get_vote_counts(game_ids, current_user, game_group_id=group_id)
 
         @router.delete("/{session_id}")
         def delete_game_night_session(
@@ -78,10 +90,13 @@ class GameNightRouter:
 
         @router.get("/discussion")
         def get_discussion_comments(
+            game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
         ):
-            """Retrieve recent discussion comments for the upcoming game night session (viewer access required)"""
-            return self._get_discussion_comments(current_user)
+            """Retrieve recent discussion comments for the upcoming game night session (viewer access required).
+            Optionally scope to a game group via its external GUID7 id."""
+            group_id = self._resolve_group_internal_id(game_group_id)
+            return self._get_discussion_comments(current_user, game_group_id=group_id)
 
         @router.post("/discussion")
         def post_discussion_comment(
@@ -101,11 +116,55 @@ class GameNightRouter:
 
         return router
 
-    def _get_game_night_sessions(self, limit: int, offset: int, current_user: dict, filter_criteria: list = None):
+    def _resolve_group_internal_id(self, game_group_external_id: str = None) -> int:
+        """Resolve an external (GUID7) game group id to its internal integer id.
+
+        When omitted, falls back to the seeded Default group, matching the
+        ``game_group_id DEFAULT 1`` on game_night_sessions / game_votes /
+        game_night_comments."""
+        if game_group_external_id:
+            try:
+                uuid.UUID(str(game_group_external_id))
+            except ValueError:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Game group '{game_group_external_id}' not found",
+                )
+            rows = self.db_service.read_table(
+                table_name="game_groups",
+                filter_criteria=[
+                    {"col": "external_id", "op": "=", "val": game_group_external_id}
+                ],
+                columns=["id"],
+                limit=1,
+            )
+            if not rows:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Game group '{game_group_external_id}' not found",
+                )
+            return rows[0]["id"]
+
+        rows = self.db_service.read_table(
+            table_name="game_groups",
+            filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
+            columns=["id"],
+            limit=1,
+        )
+        if not rows:
+            raise HTTPException(status_code=500, detail="Default game group is missing")
+        return rows[0]["id"]
+
+    def _get_game_night_sessions(self, limit: int, offset: int, current_user: dict, filter_criteria: list = None, game_group_id: int = None):
         try:
+            combined_filter = list(filter_criteria) if filter_criteria else []
+            if game_group_id is not None:
+                combined_filter.append(
+                    {"col": "game_group_id", "op": "=", "val": game_group_id}
+                )
             sessions = self.db_service.read_table(
                 table_name="game_night_sessions",
-                filter_criteria=filter_criteria,
+                filter_criteria=combined_filter,
                 sort_by="session_date",
                 sort_order="DESC",
                 limit=limit,
@@ -113,7 +172,7 @@ class GameNightRouter:
             )
             total_count = self.db_service.read_table(
                 table_name="game_night_sessions",
-                filter_criteria=filter_criteria,
+                filter_criteria=combined_filter,
                 count_only=True,
             )
 
@@ -147,7 +206,12 @@ class GameNightRouter:
     def _create_game_night_session(self, session: GameNightSessionCreate, current_user: dict):
         try:
             key_fields = {}  # Always insert new sessions
-            data_fields = session.model_dump(exclude_none=True)
+            # game_group_id arrives as an external GUID7 string; store the
+            # resolved internal integer id on the session row.
+            data_fields = session.model_dump(exclude_none=True, exclude={"game_group_id"})
+            data_fields["game_group_id"] = self._resolve_group_internal_id(
+                session.game_group_id
+            )
             data_fields["logged_by"] = current_user["email"]
 
             successful_ids, errors = self.db_service.upsert_records(
@@ -164,11 +228,13 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to create game night session: {str(e)}")
 
-    def _get_vote_cutoff(self, current_user: dict) -> datetime:
+    def _get_vote_cutoff(self, current_user: dict, game_group_id: int = None) -> datetime:
         """Return the oldest timestamp that still counts as an active vote:
-        max(14 days ago, most recent game night session)."""
+        max(14 days ago, most recent game night session in the group)."""
         fourteen_days_ago = datetime.now(timezone.utc) - timedelta(days=14)
-        latest = self._get_game_night_sessions(limit=1, offset=0, current_user=current_user)
+        latest = self._get_game_night_sessions(
+            limit=1, offset=0, current_user=current_user, game_group_id=game_group_id
+        )
         sessions = latest.get("sessions", [])
         if sessions and sessions[0].get("created_at"):
             latest_session_date = sessions[0]["created_at"]
@@ -179,7 +245,7 @@ class GameNightRouter:
             return max(fourteen_days_ago, latest_session_date)
         return fourteen_days_ago
 
-    def _get_vote_counts(self, game_ids: str, current_user: dict):
+    def _get_vote_counts(self, game_ids: str, current_user: dict, game_group_id: int = None):
         try:
             parsed_ids = None
             if game_ids is not None and game_ids.strip():
@@ -197,8 +263,10 @@ class GameNightRouter:
                         )
                     parsed_ids.append(part.strip())
 
-            cutoff = self._get_vote_cutoff(current_user)
-            counts = self.vote_counts_by_game(game_ids=parsed_ids, cutoff=cutoff)
+            cutoff = self._get_vote_cutoff(current_user, game_group_id)
+            counts = self.vote_counts_by_game(
+                game_ids=parsed_ids, cutoff=cutoff, game_group_id=game_group_id
+            )
             return {
                 "vote_counts": counts,
                 "cutoff": cutoff.isoformat(),
@@ -208,12 +276,12 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to retrieve vote counts: {str(e)}")
 
-    def _get_requested_games(self, limit: int, current_user: dict):
+    def _get_requested_games(self, limit: int, current_user: dict, game_group_id: int = None):
         try:
-            cutoff = self._get_vote_cutoff(current_user)
+            cutoff = self._get_vote_cutoff(current_user, game_group_id)
 
             # Count active votes per game within the window (single aggregate query)
-            counts = self.vote_counts_by_game(cutoff=cutoff)
+            counts = self.vote_counts_by_game(cutoff=cutoff, game_group_id=game_group_id)
             if not counts:
                 return {"games": []}
 
@@ -264,10 +332,12 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete game night session: {str(e)}")
 
-    def _get_comment_cutoff(self, current_user: dict) -> datetime:
-        """Return the cutoff datetime: max(14 days ago, last session date)."""
+    def _get_comment_cutoff(self, current_user: dict, game_group_id: int = None) -> datetime:
+        """Return the cutoff datetime: max(14 days ago, last session date in the group)."""
         fourteen_days_ago = datetime.now(timezone.utc) - timedelta(days=14)
-        latest = self._get_game_night_sessions(limit=1, offset=0, current_user=current_user)
+        latest = self._get_game_night_sessions(
+            limit=1, offset=0, current_user=current_user, game_group_id=game_group_id
+        )
         sessions = latest.get("sessions", [])
         if sessions and sessions[0].get("session_date"):
             latest_session_date = sessions[0]["session_date"]
@@ -278,12 +348,17 @@ class GameNightRouter:
             return max(fourteen_days_ago, latest_session_date)
         return fourteen_days_ago
 
-    def _get_discussion_comments(self, current_user: dict):
+    def _get_discussion_comments(self, current_user: dict, game_group_id: int = None):
         try:
-            cutoff = self._get_comment_cutoff(current_user)
+            cutoff = self._get_comment_cutoff(current_user, game_group_id)
+            comment_filter = [{"col": "created_at", "op": ">", "val": cutoff}]
+            if game_group_id is not None:
+                comment_filter.append(
+                    {"col": "game_group_id", "op": "=", "val": game_group_id}
+                )
             comments = self.db_service.read_table(
                 table_name="game_night_comments",
-                filter_criteria=[{"col": "created_at", "op": ">", "val": cutoff}],
+                filter_criteria=comment_filter,
                 sort_by="created_at",
                 sort_order="ASC",
             )
@@ -306,6 +381,7 @@ class GameNightRouter:
                 "comment_text": comment.comment_text.strip(),
                 "author_email": author_email,
                 "display_name": display_name,
+                "game_group_id": self._resolve_group_internal_id(comment.game_group_id),
             }
 
             successful_ids, errors = self.db_service.upsert_records(
@@ -343,7 +419,7 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete comment: {str(e)}")
 
-    def vote_counts_by_game(self, game_ids: list = None, cutoff: datetime = None) -> dict:
+    def vote_counts_by_game(self, game_ids: list = None, cutoff: datetime = None, game_group_id: int = None) -> dict:
         """Count active next-play votes per game in a single aggregate query.
 
         Args:
@@ -351,6 +427,7 @@ class GameNightRouter:
                 the count to. When None, every game with an active vote is included.
             cutoff: Oldest timestamp that still counts as an active vote.
                 Defaults to 14 days ago.
+            game_group_id: Optional internal game group id to scope the count to.
 
         Returns:
             Dict of {game_external_id (uuid.UUID): vote_count}. Games with no
@@ -363,12 +440,17 @@ class GameNightRouter:
 
         # psycopg2 adapts a list of str as text[]; cast to uuid[] so the
         # comparison against the uuid column type-checks.
+        where_group = "AND game_group_id = %s" if game_group_id is not None else ""
         where_game = "AND game_external_id = ANY(%s::uuid[])" if game_ids is not None else ""
-        params = [cutoff] if game_ids is None else [cutoff, [str(g) for g in game_ids]]
+        params = [cutoff]
+        if game_group_id is not None:
+            params.append(game_group_id)
+        if game_ids is not None:
+            params.append([str(g) for g in game_ids])
         query = f"""
             SELECT game_external_id, COUNT(*) AS vote_count
             FROM game_votes
-            WHERE created_at > %s {where_game}
+            WHERE created_at > %s {where_group} {where_game}
             GROUP BY game_external_id
         """
 

@@ -1,4 +1,7 @@
-from browser import document, window
+from browser import document, window, ajax
+from browser.local_storage import storage
+from config import BASE_URL
+import json
 
 
 class Navigation:
@@ -22,6 +25,10 @@ class Navigation:
         self.game_night = game_night
         self.current_user.update_navigation = self.update_navigation
         window.bind("hashchange", lambda e: self.update_navigation())
+        # Nav group switcher state
+        self.user_groups = []
+        self._groups_loaded = False
+        self._group_switcher_bound = False
 
     def has_authorization(self, permission):
         """Check if current user has a specific authorization"""
@@ -42,6 +49,76 @@ class Navigation:
         window.location.hash = "#about"
         self.update_navigation()
 
+    # ------------------------------------------------------------------ #
+    # Nav group switcher                                                  #
+    # ------------------------------------------------------------------ #
+
+    def _set_switcher_visible(self, visible):
+        """Show/hide the group switcher (inline in the user-name nav item)"""
+        element = document.get(selector="#nav-group-select")
+        if element:
+            element[0].style.display = "inline-block" if visible else "none"
+
+    def _load_user_groups(self):
+        """Fetch the current user's game groups once, then render the switcher"""
+        if self._groups_loaded:
+            self._render_group_selector()
+            return
+
+        def on_complete(req):
+            if req.status == 200:
+                data = json.loads(req.text)
+                self.user_groups = data.get("game_groups", [])
+                self._groups_loaded = True
+                self._render_group_selector()
+            # On failure leave _groups_loaded False so the next navigation retries
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/auth/game-group", True)
+        req.set_header("Authorization", f"Bearer {storage.get('auth_token', '')}")
+        req.send()
+
+    def _render_group_selector(self):
+        """Populate the nav <select>; default to the last selected group the
+        user still belongs to, otherwise their first group."""
+        select_el = document.get(selector="#nav-group-select")
+        if not select_el:
+            return
+        select = select_el[0]
+
+        if not self.user_groups:
+            self._set_switcher_visible(False)
+            return
+        self._set_switcher_visible(True)
+
+        select.innerHTML = "".join(
+            f'<option value="{g["external_id"]}">{g["name"]}</option>'
+            for g in self.user_groups
+        )
+        group_ids = [g["external_id"] for g in self.user_groups]
+        stored = storage.get("game_group_id", "")
+        selected = stored if stored in group_ids else group_ids[0]
+        select.value = selected
+        storage["game_group_id"] = selected
+
+        if not self._group_switcher_bound:
+            select.bind("change", self._handle_group_change)
+            self._group_switcher_bound = True
+
+    def _handle_group_change(self, event):
+        """Persist the selected group and reload the visible section's data"""
+        group_id = event.target.value
+        if not group_id:
+            return
+        storage["game_group_id"] = group_id
+
+        hash_value = window.location.hash[1:]
+        if hash_value == "game-night" and self.game_night:
+            self.game_night.load()
+        elif hash_value == "games":
+            self.games_grid.load_games()
+
     def update_navigation(self):
         """Update navigation links and display section based on authentication status and URL hash"""
         # Get navigation elements
@@ -53,6 +130,7 @@ class Navigation:
         self.set_element_visibility("admin_nav", False)
         self.set_element_visibility("games_nav", False)
         self.set_element_visibility("game_night_nav", False)
+        self._set_switcher_visible(False)
 
         if self.current_user.logged_in:
             username = self.current_user.current_user_info.get(
@@ -79,6 +157,10 @@ class Navigation:
                 ) or self.has_authorization("is_viewer")
                 self.set_element_visibility("games_nav", is_viewer_or_contrib)
                 self.set_element_visibility("game_night_nav", is_viewer_or_contrib)
+
+                # Populate the group switcher next to the user name
+                if is_viewer_or_contrib:
+                    self._load_user_groups()
         else:
             # Not logged in
             login_link[0].text = "Login"

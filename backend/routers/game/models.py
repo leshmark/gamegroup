@@ -43,3 +43,4 @@ class AddGameByBGGLink(BaseModel):
 
 class VoteRequest(BaseModel):
     vote: bool = Field(..., description="Vote value: true to vote, false to remove vote")
+    game_group_id: Optional[str] = Field(None, description="External (GUID7 UUID) id of the game group the vote belongs to; defaults to the Default group")

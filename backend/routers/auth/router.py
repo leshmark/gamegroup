@@ -41,6 +41,11 @@ class AuthRouter:
 
         require_viewer = self.auth_dependencies._get_require_viewer_dependency()
 
+        @router.get("/game-group")
+        def get_user_game_groups(current_user: dict = Depends(require_viewer)):
+            """List the game groups the authenticated user belongs to (viewer access required). Used by the nav group switcher."""
+            return self._get_user_game_groups(current_user)
+
         @router.post("/action/set-pin")
         def set_pin(set_pin_request: SetPINRequest, current_user: dict = Depends(require_viewer)):
             """Set or reset the PIN for the authenticated user"""
@@ -63,6 +68,32 @@ class AuthRouter:
         except Exception as e:
             raise HTTPException(
                 status_code=500, detail=f"Failed to retrieve user info: {str(e)}"
+            )
+
+    def _get_user_game_groups(self, current_user: dict):
+        try:
+            memberships = self.db_service.read_table(
+                table_name="game_group_users",
+                filter_criteria=[
+                    {"col": "user_email", "op": "=", "val": current_user["email"]}
+                ],
+                columns=["game_group_id"],
+            )
+            if not memberships:
+                return {"game_groups": []}
+
+            group_ids = [m["game_group_id"] for m in memberships]
+            groups = self.db_service.read_table(
+                table_name="game_groups",
+                filter_criteria=[{"col": "id", "op": "IN", "val": group_ids}],
+                columns=["external_id", "name", "description"],
+                sort_by="name",
+                sort_order="ASC",
+            )
+            return {"game_groups": groups}
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to retrieve game groups: {str(e)}"
             )
 
     def _request_auth_link(self, auth_request: AuthRequest, request: Request):

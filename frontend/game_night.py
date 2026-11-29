@@ -180,7 +180,7 @@ class GameNight(VoteMixin):
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game-night/requested-games?limit=10", True)
+        req.open("GET", f"{BASE_URL}/api/v1/game-night/requested-games?limit=10{self._group_suffix()}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
@@ -449,6 +449,9 @@ class GameNight(VoteMixin):
             "games_played": [g["id"] for g in self._get_selected_games()],
             "notes": notes_el[0].value if notes_el else "",
         }
+        gid = storage.get("game_group_id", "")
+        if gid:
+            payload["game_group_id"] = gid
 
         def on_complete(req):
             if message_div:
@@ -573,7 +576,7 @@ class GameNight(VoteMixin):
         req.bind("complete", on_complete)
         req.open(
             "GET",
-            f"{BASE_URL}/api/v1/game-night?limit={self.SESSIONS_PER_PAGE}&offset={offset}&filter_criteria={window.encodeURIComponent(fc)}",
+            f"{BASE_URL}/api/v1/game-night?limit={self.SESSIONS_PER_PAGE}&offset={offset}&filter_criteria={window.encodeURIComponent(fc)}{self._group_suffix()}",
             True,
         )
         req.set_header(
@@ -660,7 +663,7 @@ class GameNight(VoteMixin):
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game-night/discussion", True)
+        req.open("GET", f"{BASE_URL}/api/v1/game-night/discussion{self._group_suffix(sep='?')}", True)
         req.set_header("Authorization", f"Bearer {storage.get('auth_token', '')}")
         req.send()
 
@@ -753,6 +756,10 @@ class GameNight(VoteMixin):
             return
 
         payload = {"comment_text": text_el[0].value.strip()}
+
+        gid = storage.get("game_group_id", "")
+        if gid:
+            payload["game_group_id"] = gid
 
         if self._is_guest():
             name_el = document.get(selector="#discussion-contributor-name")
