@@ -12,6 +12,8 @@
 - Authorization
     - Access is granted by verifying the JWT and the access levels contained therein
     - Three authorization levels: Viewer, Contributor, Admin (with inheritance)
+    - A fourth flag, `is_groups_admin`, gates game group administration (`AuthDependencies.require_groups_admin`)
+    - Authorizations are stored **per game group** on `game_group_users`; the JWT carries the cross-group union exposed by the `users_with_authorizations` view
 
 ## Use Cases
 
@@ -92,11 +94,17 @@
 - **Delete Games**
     - Remove games from the library
 - **Manage Users**
-    - View all users in the system
-    - Add new users with email and username
-    - Set user authorization levels (Viewer, Contributor, Admin)
-    - Update user authorizations
-    - Delete users from the system
+    - View all users in the system, scoped to the selected game group
+    - Add new users with email and username (also creates membership in the selected group)
+    - Set user authorization levels (Viewer, Contributor, Admin, Groups Admin) for the selected group
+    - Update user authorizations (edits the selected group's `game_group_users` membership row)
+    - Delete users from the system (account-level; also removes their `game_group_users` rows)
+- **Manage Game Groups** (requires the `is_groups_admin` authorization)
+    - Select a game group from a dropdown (name + member count), defaulting to "Default"
+    - Create a group: name (required), description (optional)
+    - Edit the selected group's name and description
+    - Delete the selected group — blocked if it is the seeded "Default" group or still has votes, play sessions, or comments
+    - Add an existing user to the selected group, or remove selected users from it (membership row only — the account and its other group authorizations are untouched)
 - **Update Game Images**
     - Batch update missing game images by scraping BoardGameGeek
     - Processes games with BGG links but missing images
@@ -155,6 +163,11 @@ Admin --> (Delete Game)
 (Manage Users) ..> (Add User) : <<extend>>
 (Manage Users) ..> (Delete User) : <<extend>>
 (Manage Users) ..> (Update User Authorizations) : <<extend>>
+Admin --> (Manage Game Groups)
+(Manage Game Groups) ..> (Create Game Group) : <<extend>>
+(Manage Game Groups) ..> (Edit Game Group) : <<extend>>
+(Manage Game Groups) ..> (Delete Game Group) : <<extend>>
+(Manage Game Groups) ..> (Manage Group Membership) : <<extend>>
 Admin --> (Update Game Images from BGG)
 Admin --> (Delete Play Log Session)
 
@@ -243,10 +256,16 @@ All record identifiers exposed in routes and JSON payloads are **external IDs**:
 
 #### Admin (`/api/v1/admin`)
 - `GET /api/v1/admin/authorization` - Get a list of all available authorizations/roles in the system (admin access required)
-- `GET /api/v1/admin/vote-history` - Return each game's next-play vote counts for the last 12 calendar weeks (admin access required)
+- `GET /api/v1/admin/vote-history` - Return each game's next-play vote counts for the last 12 calendar weeks, optionally filtered by `game_group_id` (external GUID7 id) (admin access required)
+- `GET /api/v1/admin/game-group` - List all game groups with `external_id`, `name`, `description`, and `member_count` (admin access required)
+- `POST /api/v1/admin/game-group` - Upsert a game group (`GameGroupUpsert`; optional `external_id` for updates, keyed on `name` for creates) (**is_groups_admin** required)
+- `DELETE /api/v1/admin/game-group/{group_id}` - Delete a game group by external GUID7 id; `409` if the group is non-empty or is "Default" (**is_groups_admin** required)
+- `GET /api/v1/admin/game-group/{group_id}/user` - List the users who are members of a game group, with filtering and pagination (admin access required)
+- `POST /api/v1/admin/game-group/{group_id}/user` - Add an existing user to the group (`GameGroupMemberRequest`: `email`; `404` if the user does not exist) (**is_groups_admin** required)
+- `DELETE /api/v1/admin/game-group/{group_id}/user/{user_email}` - Remove a user's membership row from the group (**is_groups_admin** required)
 - `GET /api/v1/admin/user` - Get one or more users in the system with filtering and pagination (admin access required)
-- `POST /api/v1/admin/user` - Upsert user information (admin access required)
-- `DELETE /api/v1/admin/user/{username}` - Delete a user from the system by username (admin access required)
+- `POST /api/v1/admin/user` - Upsert user information; `UserUpsert.game_group_id` selects which group's membership row carries the authorizations, falling back to Default (admin access required)
+- `DELETE /api/v1/admin/user/{username}` - Delete a user from the system by username, including their `game_group_users` rows (admin access required)
 
 <hr>
 
@@ -390,6 +409,7 @@ class App {
 class Auth {
     - button_default_text: String
     + submit_login_request(email, email_input, message_div, submit_btn): void
+    + submit_pin_login_request(email, pin, email_input, pin_input, message_div, submit_btn): void
     - _handle_login_response(req, email, email_input, message_div, submit_btn): void
     - _handle_login_error(req, message_div, submit_btn): void
 }
@@ -476,8 +496,12 @@ class GameCard {
 }
 
 class UserAdmin {
+    - current_user: CurrentUser
     - add_user_form_visible: bool
     - update_auth_form_visible: bool
+    - game_groups: list
+    - current_group_id: String
+    + has_authorization(permission): bool
     + show_notification(message, message_type, duration): void
     + show_add_user_form(): void
     + hide_add_user_form(): void
@@ -491,6 +515,18 @@ class UserAdmin {
     + delete_selected_users(): void
     + request_magic_link(): void
     + show_magic_link(magic_link, email): void
+    + load_game_groups(): void
+    + render_group_selector(): void
+    + handle_group_select(event): void
+    + get_current_group(): dict
+    + show_group_form(mode): void
+    + hide_group_form(): void
+    + handle_group_form_submit(event): void
+    + delete_selected_group(): void
+    + show_add_existing_user_form(): void
+    + hide_add_existing_user_form(): void
+    + handle_add_existing_user_submit(event): void
+    + remove_selected_from_group(): void
 }
 
 class GameNight {
@@ -521,6 +557,7 @@ class GameNight {
     - _render_selected_games(): void
     - _populate_from_votes(event): void
     - _handle_submit(event): void
+    - _clear_message(el): void
     - _load_sessions(page): void
     - _handle_delete_session(event): void
     - _render_sessions_pagination(total_pages, current_page, container): void
@@ -574,6 +611,7 @@ Navigation --> GameNight
 GamesLibrary --> GamesGrid
 GamesGrid --> CurrentUser
 GamesGrid --> GameCard
+UserAdmin --> CurrentUser
 GamesGrid --|> VoteMixin
 GameNight --> CurrentUser
 GameNight --|> VoteMixin
@@ -622,10 +660,17 @@ skinparam linetype polyline
         - router: APIRouter
         - _build_router(): APIRouter
         - _get_authorizations(current_user): dict
-        - _get_vote_history(current_user): dict
+        - _get_vote_history(current_user, game_group_id): dict
         - _get_users(limit, offset, sort_by, sort_order, filter_criteria, current_user): dict
         - _upsert_user(user, current_user): dict
         - _delete_user(username, current_user): dict
+        - _resolve_game_group(group_external_id): int
+        - _get_game_groups(current_user): dict
+        - _upsert_game_group(group, current_user): dict
+        - _delete_game_group(group_id, current_user): dict
+        - _get_group_users(group_id, limit, offset, sort_by, sort_order, current_user): dict
+        - _add_group_user(group_id, member, current_user): dict
+        - _remove_group_user(group_id, user_email, current_user): dict
     }
 
     class GameRouter {
@@ -654,6 +699,9 @@ skinparam linetype polyline
         - _get_game_night_sessions(limit, offset, current_user, filter_criteria): dict
         - _create_game_night_session(session, current_user): dict
         - _get_requested_games(limit, current_user): dict
+        - _get_vote_cutoff(current_user): datetime
+        - _get_vote_counts(game_ids, current_user): dict
+        - vote_counts_by_game(game_ids, cutoff): dict
         - _delete_game_night_session(session_id, current_user): dict
         - _get_comment_cutoff(current_user): datetime
         - _get_discussion_comments(current_user): dict
@@ -690,6 +738,18 @@ skinparam linetype polyline
         + create_game_votes_table(): void
         + create_game_night_sessions_table(): void
         + create_game_night_comments_table(): void
+        + create_game_groups_table(): void
+        + Initialize_game_groups_table(): void
+        + get_default_game_group_id(): int
+        + create_game_group_users_table(): void
+        + Initialize_game_group_users_table(default_group_id): void
+        + migrate_authorizations_to_game_group_users(default_group_id): void
+        + create_games_users_table(): void
+        + drop_game_votes_fk_if_exists(): void
+        + add_game_group_id_columns_if_missing(default_group_id): void
+        + migrate_game_user_links_to_games_users(): void
+        + create_games_with_users_view(): void
+        + create_users_with_authorizations_view(): void
         + add_external_id_columns_if_missing(): void
         + migrate_game_votes_to_external_game_ref(): void
         + migrate_games_played_to_external_ids(): void
@@ -729,10 +789,12 @@ skinparam linetype polyline
         + get_current_user(authorization): dict
         + require_contributor(current_user): dict
         + require_admin(current_user): dict
+        + require_groups_admin(current_user): dict
         + require_viewer(current_user): dict
         - _get_current_user_dependency(): callable
         - _get_require_contributor_dependency(): callable
         - _get_require_admin_dependency(): callable
+        - _get_require_groups_admin_dependency(): callable
         - _get_require_viewer_dependency(): callable
     }
 
@@ -804,10 +866,22 @@ skinparam linetype polyline
         + is_viewer: bool
         + is_contributor: bool
         + is_admin: bool
+        + is_groups_admin: bool
+        + game_group_id: Optional~String~
+    }
+
+    class GameGroupUpsert {
+        + external_id: Optional~String~
+        + name: String
+        + description: Optional~String~
+    }
+
+    class GameGroupMemberRequest {
+        + email: EmailStr
     }
 
     class GameCreate {
-        + game_id: int
+        + game_id: Optional~String~
         + title: String
         + owner: String
         + min_players: int
@@ -872,6 +946,8 @@ AuthRouter ..> VerifyLinkRequest : uses
 AuthRouter ..> SetPINRequest : uses
 AuthRouter ..> LoginWithPINRequest : uses
 AdminRouter ..> UserUpsert : uses
+AdminRouter ..> GameGroupUpsert : uses
+AdminRouter ..> GameGroupMemberRequest : uses
 GameRouter ..> GameCreate : uses
 GameRouter ..> AddGameByBGGLink : uses
 GameRouter ..> VoteRequest : uses
@@ -882,7 +958,7 @@ GameNightRouter ..> GameNightCommentCreate : uses
 
 ### Database ERD
 The diagram below reflects the database exactly as `backend/db_definition.py` creates it today
-(nine tables plus the `games_with_users` and `users_with_authorizations` views). There are **no real foreign keys anywhere** —
+(ten tables plus the `games_with_users` and `users_with_authorizations` views). There are **no real foreign keys anywhere** —
 every cross-table reference is a dotted "soft link" held in email / UUID columns that the
 application joins (and cleans up) in code. Game Groups and Game Night share the same scoping
 level, so they sit in one rectangle.
@@ -1072,15 +1148,16 @@ game_groups }o....o{ game_night_comments : "id → game_group_id"
 7. **`users` is seeded** with the three default accounts in `Initialize_users_table()`, their Default-group memberships (with authorizations) in `Initialize_game_group_users_table()` — where `is_groups_admin` is seeded for `marklesh@yahoo.com` only, and the "Default" `game_groups` row is seeded by `Initialize_game_groups_table()`; `auth_links` holds one-time magic-link tokens with `expires_at` / `used` flags, and `users.pin_hash` backs the reusable-link + PIN login path.
 8. **All timestamps are `TIMESTAMPTZ`** and every entity table carries a `uuidv7()` `external_id`; the junction tables (`games_users`, `game_group_users`) are the only tables without `id`/`external_id` surrogates.
 
-### Game Group Administration (Proposed Design)
+### Game Group Administration
 
-> **Status: implemented in dev (branch `group-admin`) — awaiting manual review
-> before rollout to prod.** Schema support already exists: the `game_groups` and
-> `game_group_users` tables are in place and `game_votes`, `game_night_sessions`,
-> and `game_night_comments` each carry a `game_group_id` soft link (see the
-> Database ERD). Every current row belongs to the seeded "Default" group. The
-> admin UI (group selector, group CRUD, membership management, group-scoped user
-> list and vote history) and the REST surface below are now built.
+> **Status: implemented and merged to `main`** (branches `group-admin` and
+> `authz-move`). The `game_groups` and `game_group_users` tables are in place,
+> authorizations live on `game_group_users` per group, and `game_votes`,
+> `game_night_sessions`, and `game_night_comments` each carry a `game_group_id`
+> soft link (see the Database ERD). Every current row belongs to the seeded
+> "Default" group. The admin UI (group selector, group CRUD, membership
+> management, group-scoped user list and vote history) and the REST surface
+> below are built.
 
 #### Placement
 Group maintenance lives on the existing admin user page (`frontend/user_admin.py`)
@@ -1126,7 +1203,7 @@ group's membership.
 - `UserAdmin` keeps the selected group (external GUID7 id) in memory; "Default" is
   preselected on page load.
 
-#### Proposed REST API (`/api/v1/admin`, admin access required)
+#### REST API (`/api/v1/admin`)
 Group *administration* (create/update/delete groups, add/remove members) requires the
 `is_groups_admin` authorization in addition to `is_admin`; the read-only group endpoints
 stay plain-admin so every admin keeps the selector and per-group user grid.
@@ -1145,9 +1222,10 @@ stay plain-admin so every admin keeps the selector and per-group user grid.
 - `GET /api/v1/admin/vote-history` — gains an optional `game_group_id` query
   parameter (external GUID7 id)
 
-#### Proposed Pydantic models
+#### Pydantic models
 - `GameGroupUpsert { external_id: Optional[str], name: str, description: Optional[str] }`
 - `GameGroupMemberRequest { email: EmailStr }`
+- `UserUpsert` gained `is_groups_admin: bool` and `game_group_id: Optional[str]` (the group whose membership row carries the authorizations; falls back to Default)
 
 #### Backend implementation notes
 - `AdminRouter` gains: `_get_game_groups`, `_upsert_game_group`, `_delete_game_group`,
@@ -1169,14 +1247,18 @@ stay plain-admin so every admin keeps the selector and per-group user grid.
   is a no-op (the composite PK dedups).
 
 #### Frontend class changes (`UserAdmin`)
-- New state: `current_group_id: String`, `game_groups: list`
-- New methods: `load_game_groups()`, `render_group_selector()`,
-  `handle_group_select(event)`, `show_group_form(mode)`, `hide_group_form()`,
-  `handle_group_form_submit(event)`, `delete_selected_group()`,
-  `show_add_existing_user_form()`, `handle_add_existing_user_submit(event)`,
+- New state: `current_group_id: String`, `game_groups: list`, `current_user: CurrentUser`
+  (assigned by `App` so the panel can gate the group controls on `is_groups_admin`)
+- New methods: `has_authorization(permission)`, `load_game_groups()`,
+  `render_group_selector()`, `handle_group_select(event)`, `get_current_group()`,
+  `show_group_form(mode)`, `hide_group_form()`, `handle_group_form_submit(event)`,
+  `delete_selected_group()`, `show_add_existing_user_form()`,
+  `hide_add_existing_user_form()`, `handle_add_existing_user_submit(event)`,
   `remove_selected_from_group()`
-- Changed methods: `load_users()` and `load_vote_history()` pass the selected group's
-  id to the backend.
+- Changed methods: `load_users()` hits `GET /admin/game-group/{id}/user` and
+  `load_vote_history()` passes `?game_group_id=` when a group is selected;
+  `handle_add_user_submit()` and `handle_update_auth_submit()` send
+  `game_group_id` with the user payload.
 
 #### Open design questions
 1. Should authorizations ever become per-group (e.g., contributor in one group only)?
@@ -1193,7 +1275,7 @@ stay plain-admin so every admin keeps the selector and per-group user grid.
 
 ### TODOs
 ##### Functionality
-- [x] TODO: Add game group maintenance to the admin user page (`user_admin.py`) — see "Game Group Administration (Proposed Design)" above for the full design; implemented in dev (branch `group-admin`), awaiting manual review before prod rollout.
+- [x] TODO: Add game group maintenance to the admin user page (`user_admin.py`) — see "Game Group Administration" above for the full design; implemented and merged to `main` (branches `group-admin` + `authz-move`).
     - Backend: `GET /api/v1/admin/game-group` — list all groups with `external_id`, `name`, `description`, and `member_count`
     - Backend: `POST /api/v1/admin/game-group` — upsert a group (`GameGroupUpsert` model; optional `external_id` for updates, keyed on `name` for creates)
     - Backend: `DELETE /api/v1/admin/game-group/{group_id}` — delete by external GUID7 id, with a `409` guard when the group still has votes/sessions/comments or is the seeded "Default" group; also remove its `game_group_users` rows
@@ -1219,7 +1301,7 @@ stay plain-admin so every admin keeps the selector and per-group user grid.
 - [ ] TODO: Unit Testing - add unit tests for the backend services and routers to ensure proper functionality and prevent regressions
 - [ ] TODO: Unit Testing - add unit tests for the frontend components to ensure they render correctly and handle user interactions as expected
 ##### Documentation
-- [ ] Update docs to include the new Next Play discussion feature.
+- [x] Update docs to include the new Next Play discussion feature.
 ##### Completed
 - [x] TODO: Make separate deployment configurations for local development and production
 - [x] TODO: Add a "Discussion posts" for the upcoming play session where users can post comments. This would be a simple comment section where users can post comments about the upcoming game night session. The backend would need to store the comments and then only show the comments for the last 14 days or since the last game night session was logged. 
