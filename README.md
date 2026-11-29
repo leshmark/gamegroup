@@ -52,6 +52,9 @@ This project appears as a simple game group management system built using Brytho
 - **Docker Containerization**: Easy deployment and development
 - **TLS/HTTPS Support**: Secure communications with certificate generation
 
+## Architecture and Design Documentation
+- [Architecture and Design Documentation](https://leshmark.github.io/gamegroup/Game%20Group%20Site.html)
+
 ## Installation
 
 ### Prerequisites
