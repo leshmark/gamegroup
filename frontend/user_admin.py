@@ -1077,7 +1077,10 @@ class UserAdmin:
                     group_external_id, image_base64, file_obj.type
                 )
 
-            reader = window.FileReader()
+            # Brython 3.14 cannot call FileReader as a function
+            # (window.FileReader() raises "Please use the 'new' operator"),
+            # so construct it through JS.
+            reader = window.eval("new FileReader()")
             reader.onload = on_file_loaded
             reader.onerror = lambda e: self.show_notification(
                 "Failed to read the image file.", "error", 5000
