@@ -47,14 +47,17 @@ class GameRouter:
             filter_criteria: str = None,
             search: str = None,
             columns=None,
+            game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
         ):
-            """Retrieve the list of games with pagination, optional sorting, filtering, and full-text search"""
+            """Retrieve the list of games with pagination, optional sorting, filtering, and full-text search.
+            Optionally scope to a game group via its external GUID7 id (?game_group_id=...), which limits
+            results to games owned by members of that group."""
             try:
                 parsed_filter = DatabaseService.parse_http_filter_criteria(filter_criteria) if filter_criteria else None
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            return self._get_games(limit, offset, sort_by, sort_order, parsed_filter, search, columns, current_user)
+            return self._get_games(limit, offset, sort_by, sort_order, parsed_filter, search, columns, current_user, game_group_id=game_group_id)
 
         @router.post("")
         def upsert_game(
@@ -118,14 +121,33 @@ class GameRouter:
 
         return router
 
-    def _get_games(self, limit, offset, sort_by, sort_order, filter_criteria, search, columns, current_user):
+    def _get_games(self, limit, offset, sort_by, sort_order, filter_criteria, search, columns, current_user, game_group_id: str = None):
         try:
             search_cols = ["title", "owner"] if search else None
+            combined_filter = list(filter_criteria or [])
+            if game_group_id:
+                # Narrow the library to games whose owner is a member of the
+                # selected group (owner is resolved by the games_with_users
+                # view from the games_users junction table).
+                group_internal_id = self._resolve_group_internal_id(game_group_id)
+                members = self.db_service.read_table(
+                    table_name="game_group_users",
+                    filter_criteria=[
+                        {"col": "game_group_id", "op": "=", "val": group_internal_id}
+                    ],
+                    columns=["user_email"],
+                )
+                member_emails = [m["user_email"] for m in members]
+                if not member_emails:
+                    return {"games": [], "total": 0, "limit": limit, "offset": offset}
+                combined_filter.append(
+                    {"col": "owner_email", "op": "IN", "val": member_emails}
+                )
             # games_with_users view resolves owner/favorited_by/contributors from
             # the games_users junction table (games itself has no user columns).
             games = self.db_service.read_table(
                 table_name="games_with_users",
-                filter_criteria=filter_criteria,
+                filter_criteria=combined_filter,
                 columns=columns,
                 sort_by=sort_by,
                 sort_order=sort_order.upper(),
@@ -136,13 +158,16 @@ class GameRouter:
             )
             total_count = self.db_service.read_table(
                 table_name="games_with_users",
-                filter_criteria=filter_criteria,
+                filter_criteria=combined_filter,
                 columns=columns,
                 count_only=True,
                 search_query=search,
                 search_columns=search_cols,
             )
             return {"games": games, "total": total_count, "limit": limit, "offset": offset}
+        except HTTPException:
+            # e.g. 404 from _resolve_group_internal_id — don't rewrap as 500
+            raise
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
