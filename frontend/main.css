@@ -3046,3 +3046,25 @@ footer {
     border-color: #3498db;
     box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.1);
 }
+
+/* Nav group switcher (inline in the user-name nav item) */
+#login_nav {
+    margin-right: 8px;
+}
+
+.nav-group-select {
+    color: #ecf0f1;
+    background-color: #34495e;
+    border: 1px solid #46627f;
+    border-radius: 4px;
+    font-size: 18px;
+    padding: 0.5rem;
+    margin: 1rem 0;
+    vertical-align: middle;
+    cursor: pointer;
+    transition: color 0.3s ease;
+}
+
+.nav-group-select:hover {
+    color: #3498db;
+}

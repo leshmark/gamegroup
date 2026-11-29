@@ -15,6 +15,12 @@ class VoteMixin:
         """Fallback notification – subclasses should override for inline display."""
         window.alert(message)
 
+    def _group_suffix(self, sep="&"):
+        """Query-string suffix scoping a vote request to the nav-selected game
+        group (persisted in localStorage by the nav group switcher)."""
+        gid = storage.get("game_group_id", "")
+        return f"{sep}game_group_id={gid}" if gid else ""
+
     def toggle_vote(self, event):
         """Handle next play vote toggle"""
         event.stopPropagation()
@@ -46,7 +52,7 @@ class VoteMixin:
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote", True)
+        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix()}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
@@ -71,7 +77,11 @@ class VoteMixin:
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
-        req.send(json.dumps({"vote": vote_value}))
+        payload = {"vote": vote_value}
+        gid = storage.get("game_group_id", "")
+        if gid:
+            payload["game_group_id"] = gid
+        req.send(json.dumps(payload))
 
     def _fetch_updated_vote_state(self, game_id, button, original_text):
         """GET the refreshed vote state and update the button"""
@@ -92,7 +102,7 @@ class VoteMixin:
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote", True)
+        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix()}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )

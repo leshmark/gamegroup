@@ -138,11 +138,13 @@ class GamesGrid(VoteMixin):
 
                 # Fetch live vote counts for this page's games, then render
                 game_ids = ",".join(str(game["external_id"]) for game in games)
+                gid = storage.get("game_group_id", "")
+                group_suffix = f"&game_group_id={gid}" if gid else ""
                 counts_req = ajax.Ajax()
                 counts_req.bind("complete", on_vote_counts_complete)
                 counts_req.open(
                     "GET",
-                    f"{BASE_URL}/api/v1/game-night/vote-counts?game_ids={game_ids}",
+                    f"{BASE_URL}/api/v1/game-night/vote-counts?game_ids={game_ids}{group_suffix}",
                     True,
                 )
                 counts_req.set_header(
