@@ -975,6 +975,16 @@ class UserAdmin:
             title = f"Edit Game Group: {name_value}"
             submit_label = "Save Group"
 
+        preview_html = ""
+        if mode == "edit" and current and current.get("has_image"):
+            preview_html = f"""
+                <div class="form-group">
+                    <label>Current logo:</label>
+                    <img src="{BASE_URL}/api/v1/auth/game-group/{self.current_group_id}/image"
+                         style="max-height: 64px; display: block;" alt="Current group logo" />
+                </div>
+            """
+
         form_html = f"""
         <div class="add-user-form">
             <h3>{title}</h3>
@@ -986,6 +996,11 @@ class UserAdmin:
                 <div class="form-group">
                     <label for="group-description">Description:</label>
                     <input type="text" id="group-description" name="description" value="{description_value}" />
+                </div>
+                {preview_html}
+                <div class="form-group">
+                    <label for="group-image">Logo image (PNG/JPEG/WebP/GIF, max 5 MB):</label>
+                    <input type="file" id="group-image" accept="image/png,image/jpeg,image/webp,image/gif" />
                 </div>
                 <div class="form-actions">
                     <button type="submit" class="submit-btn">{submit_label}</button>
@@ -1020,7 +1035,8 @@ class UserAdmin:
             form_container.innerHTML = ""
 
     def handle_group_form_submit(self, event):
-        """Handle game group form submission (create or update)"""
+        """Handle game group form submission (create or update), then upload
+        the chosen logo image if one was picked in the form."""
         event.preventDefault()
 
         name = document["group-name"].value.strip()
@@ -1030,17 +1046,66 @@ class UserAdmin:
             self.show_notification("Group name is required.", "error")
             return
 
+        file_obj = None
+        file_input = document["group-image"]
+        if file_input and file_input.files and len(file_input.files) > 0:
+            file_obj = file_input.files[0]
+            if file_obj.size > 5 * 1024 * 1024:
+                self.show_notification(
+                    "Image exceeds the 5 MB limit.", "error", 5000
+                )
+                return
+            if not (file_obj.type or "").startswith("image/"):
+                self.show_notification(
+                    "Please choose an image file.", "error", 5000
+                )
+                return
+
         group_data = {"name": name, "description": description}
         if self.group_form_mode == "edit":
             group_data["external_id"] = self.current_group_id
 
+        def upload_chosen_image(group_external_id):
+            """Read the picked file as base64 and POST it to the image endpoint."""
+
+            def on_file_loaded(evt):
+                data_url = reader.result or ""
+                image_base64 = (
+                    data_url.split(",", 1)[1] if "," in data_url else data_url
+                )
+                self._upload_group_image(
+                    group_external_id, image_base64, file_obj.type
+                )
+
+            # Brython 3.14 cannot call FileReader as a function
+            # (window.FileReader() raises "Please use the 'new' operator"),
+            # so construct it through JS.
+            reader = window.eval("new FileReader()")
+            reader.onload = on_file_loaded
+            reader.onerror = lambda e: self.show_notification(
+                "Failed to read the image file.", "error", 5000
+            )
+            reader.readAsDataURL(file_obj)
+
         def on_complete(req):
             if req.status == 200:
-                self.show_notification(
-                    f"Game group '{name}' saved successfully!", "success"
-                )
-                self.hide_group_form()
-                self.load_game_groups()
+                if file_obj is None:
+                    self.show_notification(
+                        f"Game group '{name}' saved successfully!", "success"
+                    )
+                    self.hide_group_form()
+                    self.load_game_groups()
+                    return
+                # The upsert response carries the group's external id, which
+                # a create needs for the follow-up image upload.
+                group_external_id = self.current_group_id
+                try:
+                    group_external_id = json.loads(req.text).get(
+                        "group_id", group_external_id
+                    )
+                except Exception:
+                    pass
+                upload_chosen_image(group_external_id)
             else:
                 try:
                     error = json.loads(req.text)
@@ -1064,6 +1129,47 @@ class UserAdmin:
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
         req.send(json.dumps(group_data))
+
+    def _upload_group_image(self, group_external_id, image_base64, content_type):
+        """POST the base64-encoded logo to the group image endpoint."""
+
+        def on_complete(req):
+            if req.status == 200:
+                self.show_notification("Group image uploaded!", "success")
+                # Tell the nav to refresh its logo, and re-read the admin
+                # group list so the preview/has_image state stays current.
+                window.dispatchEvent(window.CustomEvent("group-image-updated"))
+                self.hide_group_form()
+                self.load_game_groups()
+            else:
+                try:
+                    error = json.loads(req.text)
+                    detail = error.get("detail", "Unknown error")
+                except Exception:
+                    detail = f"Status: {req.status}"
+                self.show_notification(
+                    f"Failed to upload group image: {detail}", "error", 5000
+                )
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open(
+            "POST",
+            f"{BASE_URL}/api/v1/admin/game-group/{group_external_id}/image",
+            True,
+        )
+        req.set_header("Content-Type", "application/json")
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send(
+            json.dumps(
+                {
+                    "image_base64": image_base64,
+                    "content_type": content_type or "image/png",
+                }
+            )
+        )
 
     def delete_selected_group(self):
         """Delete the selected game group after confirmation"""
