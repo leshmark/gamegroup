@@ -1,6 +1,8 @@
-from browser import ajax, document, window, timer
-from browser.local_storage import storage
 import json
+
+from browser import ajax, document, timer, window
+from browser.local_storage import storage
+
 from config import BASE_URL
 
 
@@ -41,7 +43,7 @@ class GameLibraryUpdater:
                 error_msg = "Unknown error"
                 try:
                     error_msg = json.loads(req.text).get("detail", error_msg)
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
                 status_div.innerHTML = f"<p>Failed to fetch games: {error_msg}</p>"
                 status_div.className = "message error"
@@ -122,7 +124,7 @@ class GameLibraryUpdater:
                         error_msg = "Unknown error"
                         try:
                             error_msg = json.loads(req.text).get("detail", error_msg)
-                        except Exception:
+                        except Exception:  # noqa: BLE001, S110
                             pass
                         results.append(
                             {

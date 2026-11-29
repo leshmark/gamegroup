@@ -1,6 +1,8 @@
-from browser import ajax, document, window, timer
-from browser.local_storage import storage
 import json
+
+from browser import ajax, document, timer, window
+from browser.local_storage import storage
+
 from config import BASE_URL
 
 
@@ -292,7 +294,7 @@ class UserAdmin:
                     try:
                         error = json.loads(req.text)
                         error_msg = f"{user['username']}: {error.get('detail', 'Unknown error')}"
-                    except Exception:
+                    except Exception:  # noqa: BLE001
                         error_msg = f"{user['username']}: Status {req.status}"
                     failed_updates.append(error_msg)
 
@@ -379,7 +381,7 @@ class UserAdmin:
                         f"Failed to add user: {error.get('detail', 'Unknown error')}",
                         "error",
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     self.show_notification(
                         f"Failed to add user. Status: {req.status}", "error"
                     )
@@ -454,7 +456,7 @@ class UserAdmin:
                         try:
                             date_parts = created_at.split("T")[0]
                             created_at = date_parts
-                        except Exception:
+                        except Exception:  # noqa: BLE001, S110
                             pass
 
                     # Store authorizations in data attributes
@@ -777,7 +779,7 @@ class UserAdmin:
                         f"Failed to generate link: {error.get('detail', 'Unknown error')}",
                         "error",
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     self.show_notification(
                         f"Failed to generate link. Status: {req.status}", "error"
                     )
@@ -1103,7 +1105,7 @@ class UserAdmin:
                     group_external_id = json.loads(req.text).get(
                         "group_id", group_external_id
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
                 upload_chosen_image(group_external_id)
             else:
@@ -1114,7 +1116,7 @@ class UserAdmin:
                         "error",
                         5000,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     self.show_notification(
                         f"Failed to save game group. Status: {req.status}",
                         "error",
@@ -1145,7 +1147,7 @@ class UserAdmin:
                 try:
                     error = json.loads(req.text)
                     detail = error.get("detail", "Unknown error")
-                except Exception:
+                except Exception:  # noqa: BLE001
                     detail = f"Status: {req.status}"
                 self.show_notification(
                     f"Failed to upload group image: {detail}", "error", 5000
@@ -1208,7 +1210,7 @@ class UserAdmin:
                         "error",
                         5000,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     self.show_notification(
                         f"Failed to delete game group. Status: {req.status}",
                         "error",
@@ -1337,7 +1339,7 @@ class UserAdmin:
                         "error",
                         5000,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     self.show_notification(
                         f"Failed to add user to group. Status: {req.status}",
                         "error",

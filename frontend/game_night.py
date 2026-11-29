@@ -1,18 +1,20 @@
-from browser import ajax, document, window, timer
-from browser.local_storage import storage
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
+from browser import ajax, document, timer, window
+from browser.local_storage import storage
+
 from config import BASE_URL
-from vote_mixin import VoteMixin
 from game_card import _rulespal_url
+from vote_mixin import VoteMixin
 
 
 def _utc_string_to_local(dt_string):
     """Convert a UTC ISO-8601 timestamp string from the backend into a naive
     datetime in the browser's local timezone, for display purposes."""
-    dt_utc = datetime.fromisoformat(str(dt_string).replace("Z", "+00:00"))
+    dt_utc = datetime.fromisoformat(str(dt_string))
     if dt_utc.tzinfo is None:
-        dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+        dt_utc = dt_utc.replace(tzinfo=UTC)
     js_date = window.Date.new(dt_utc.timestamp() * 1000)
     offset_minutes = js_date.getTimezoneOffset()
     return dt_utc.replace(tzinfo=None) - timedelta(minutes=offset_minutes)
@@ -518,7 +520,7 @@ class GameNight(VoteMixin):
                             dt = _utc_string_to_local(session_date)
                             hour12 = int(dt.strftime("%I"))  # 1-12, no leading zero
                             session_date = f"{dt.strftime('%B')} {dt.day}, {dt.year} at {hour12}:{dt.strftime('%M')} {dt.strftime('%p')}"
-                        except Exception:
+                        except Exception:  # noqa: BLE001, S110
                             pass
                     location = s.get("location") or "No location specified"
                     notes = s.get("notes") or ""
@@ -686,7 +688,7 @@ class GameNight(VoteMixin):
                 try:
                     dt = _utc_string_to_local(created_at)
                     created_at = f"{dt.strftime('%b')} {dt.day}, {dt.year} {dt.strftime('%H:%M')}"
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
             comment_text = c.get("comment_text", "")
             delete_btn = (

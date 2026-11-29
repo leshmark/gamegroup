@@ -38,7 +38,7 @@ class GameNightRouter:
             when omitted, the Default group is used."""
             try:
                 parsed_filter = DatabaseService.parse_http_filter_criteria(filter_criteria) if filter_criteria else None
-            except ValueError as exc:
+            except (ValueError, TypeError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
             group_id = self._resolve_group_internal_id(game_group_id)
             return self._get_game_night_sessions(

@@ -1,7 +1,7 @@
+import logging
 import os
 
 import psycopg2
-import logging
 
 
 class DatabaseDefinition:
@@ -86,9 +86,9 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("auth_links table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error creating auth_links table: {e}", exc_info=True)
+            self.logger.exception("Error creating auth_links table")
             raise
         finally:
             conn.close()
@@ -126,9 +126,9 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("games table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error creating games table: {e}", exc_info=True)
+            self.logger.exception("Error creating games table")
             raise
         finally:
             conn.close()
@@ -152,9 +152,9 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("games_json table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error creating game_json table: {e}", exc_info=True)
+            self.logger.exception("Error creating game_json table")
             raise
         finally:
             conn.close()
@@ -181,9 +181,9 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("users table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error creating users table: {e}", exc_info=True)
+            self.logger.exception("Error creating users table")
             raise
         finally:
             conn.close()
@@ -199,9 +199,9 @@ class DatabaseDefinition:
                 """)
                 conn.commit()
                 self.logger.info("pin_hash column ensured on users table")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error adding pin_hash column: {e}", exc_info=True)
+            self.logger.exception("Error adding pin_hash column")
             raise
         finally:
             conn.close()
@@ -276,9 +276,9 @@ class DatabaseDefinition:
                     )
                 conn.commit()
                 self.logger.info("game_votes table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error creating game_votes table: {e}", exc_info=True)
+            self.logger.exception("Error creating game_votes table")
             raise
         finally:
             conn.close()
@@ -308,11 +308,10 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("game_night_sessions table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error creating game_night_sessions table: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error creating game_night_sessions table")
             raise
         finally:
             conn.close()
@@ -339,11 +338,10 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("game_night_comments table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error creating game_night_comments table: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error creating game_night_comments table")
             raise
         finally:
             conn.close()
@@ -376,9 +374,9 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("game_groups table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error creating game_groups table: {e}", exc_info=True)
+            self.logger.exception("Error creating game_groups table")
             raise
         finally:
             conn.close()
@@ -450,11 +448,10 @@ class DatabaseDefinition:
                 cursor.execute(alter_queries)
                 conn.commit()
                 self.logger.info("game_groups image columns ensured")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error adding game_groups image columns: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error adding game_groups image columns")
             raise
         finally:
             conn.close()
@@ -489,11 +486,10 @@ class DatabaseDefinition:
                     self.logger.info(
                         "Seeded Default game group image from the site logo"
                     )
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error seeding Default group image: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error seeding Default group image")
             raise
         finally:
             conn.close()
@@ -531,11 +527,10 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("game_group_users table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error creating game_group_users table: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error creating game_group_users table")
             raise
         finally:
             conn.close()
@@ -630,12 +625,10 @@ class DatabaseDefinition:
                     "Migrated users.authorizations onto game_group_users "
                     "(Default group) membership rows"
                 )
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error migrating authorizations to game_group_users: {e}",
-                exc_info=True,
-            )
+            self.logger.exception(
+                "Error migrating authorizations to game_group_users",)
             raise
         finally:
             conn.close()
@@ -672,11 +665,10 @@ class DatabaseDefinition:
                 cursor.execute(create_table_query)
                 conn.commit()
                 self.logger.info("games_users table created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error creating games_users table: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error creating games_users table")
             raise
         finally:
             conn.close()
@@ -694,9 +686,9 @@ class DatabaseDefinition:
             with conn.cursor() as cursor:
                 cursor.execute("ALTER TABLE game_votes DROP CONSTRAINT IF EXISTS fk_game")
                 conn.commit()
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(f"Error dropping game_votes fk_game: {e}", exc_info=True)
+            self.logger.exception("Error dropping game_votes fk_game")
             raise
         finally:
             conn.close()
@@ -780,11 +772,10 @@ class DatabaseDefinition:
                     """
                 )
                 conn.commit()
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error adding game_group_id columns: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error adding game_group_id columns")
             raise
         finally:
             conn.close()
@@ -856,11 +847,10 @@ class DatabaseDefinition:
                 self.logger.info(
                     "Migrated games.owner/contributor_email/favorited_by into games_users"
                 )
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error migrating game user links to games_users: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error migrating game user links to games_users")
             raise
         finally:
             conn.close()
@@ -934,11 +924,10 @@ class DatabaseDefinition:
                 cursor.execute(create_view_query)
                 conn.commit()
                 self.logger.info("games_with_users view created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error creating games_with_users view: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error creating games_with_users view")
             raise
         finally:
             conn.close()
@@ -974,11 +963,10 @@ class DatabaseDefinition:
                 cursor.execute(create_view_query)
                 conn.commit()
                 self.logger.info("users_with_authorizations view created successfully")
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error creating users_with_authorizations view: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error creating users_with_authorizations view")
             raise
         finally:
             conn.close()
@@ -1016,11 +1004,10 @@ class DatabaseDefinition:
                     )
                     self.logger.info(f"external_id column ensured on {table} table")
                 conn.commit()
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error adding external_id columns: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error adding external_id columns")
             raise
         finally:
             conn.close()
@@ -1073,12 +1060,10 @@ class DatabaseDefinition:
                 self.logger.info(
                     "Migrated game_votes.game_id to game_external_id (UUID)"
                 )
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error migrating game_votes game reference to external_id: {e}",
-                exc_info=True,
-            )
+            self.logger.exception(
+                "Error migrating game_votes game reference to external_id",)
             raise
         finally:
             conn.close()
@@ -1128,11 +1113,10 @@ class DatabaseDefinition:
                 self.logger.info(
                     "Migrated game_night_sessions.games_played to UUID[] external ids"
                 )
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error migrating games_played to external ids: {e}", exc_info=True
-            )
+            self.logger.exception(
+                "Error migrating games_played to external ids")
             raise
         finally:
             conn.close()
@@ -1182,12 +1166,10 @@ class DatabaseDefinition:
                             f"Migrated {table}.{column} to TIMESTAMPTZ"
                         )
                 conn.commit()
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
-            self.logger.error(
-                f"Error migrating timestamp columns to TIMESTAMPTZ: {e}",
-                exc_info=True,
-            )
+            self.logger.exception(
+                "Error migrating timestamp columns to TIMESTAMPTZ",)
             raise
         finally:
             conn.close()

@@ -64,7 +64,6 @@ class GameCard:
             short_desc_html = (
                 f'<p class="game-card-short-description">{short_description}</p>'
             )
-            short_desc_html = short_desc_html
 
         # Handle tags
         tags_html = ""

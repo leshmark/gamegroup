@@ -1,11 +1,12 @@
-from browser import ajax, document, window, timer
-from browser.local_storage import storage
 import json
 import urllib.parse
+
+from browser import ajax, document, timer, window
+from browser.local_storage import storage
+
 from config import BASE_URL
 from game_card import GameCard
 from vote_mixin import VoteMixin
-
 
 SORT_OPTIONS = [
     ("title", "Title", "ASC", None),
@@ -129,7 +130,7 @@ class GamesGrid(VoteMixin):
                     if counts_req.status == 200:
                         try:
                             counts = json.loads(counts_req.text).get("vote_counts", {})
-                        except Exception:
+                        except Exception:  # noqa: BLE001
                             counts = {}
                         for game in games:
                             game["next_play_vote_count"] = int(counts.get(str(game["external_id"]), 0))
@@ -411,7 +412,7 @@ class GamesGrid(VoteMixin):
         favorited_by_str = button.getAttribute("data-favorited-by")
         try:
             favorited_by = json.loads(favorited_by_str) if favorited_by_str else []
-        except Exception:
+        except Exception:  # noqa: BLE001
             favorited_by = []
 
         # Toggle favorite
