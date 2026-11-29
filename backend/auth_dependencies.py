@@ -1,7 +1,7 @@
-from fastapi import Depends, HTTPException, Header
-from typing import Optional
-import jwt
 import os
+
+import jwt
+from fastapi import Depends, Header, HTTPException
 
 
 class AuthDependencies:
@@ -42,7 +42,7 @@ class AuthDependencies:
             print("Invalid JWT token")
             raise HTTPException(status_code=401, detail="Invalid token")
 
-    def get_current_user(self, authorization: Optional[str] = Header(None)):
+    def get_current_user(self, authorization: str | None = Header(None)):
         """Dependency to verify user is authenticated"""
         if not authorization:
             raise HTTPException(status_code=401, detail="Not authenticated")
@@ -62,7 +62,7 @@ class AuthDependencies:
     def _get_current_user_dependency(self):
         """Helper to create a dependency for get_current_user"""
 
-        def dependency(authorization: Optional[str] = Header(None)):
+        def dependency(authorization: str | None = Header(None)):
             # output to log the provided authorization header
             print(f"Authorization header: {authorization}")
             return self.get_current_user(authorization)
@@ -80,7 +80,7 @@ class AuthDependencies:
         """Helper to create a dependency for require_contributor"""
 
         def dependency(
-            current_user: dict = Depends(self._get_current_user_dependency()),
+            current_user: dict = Depends(self._get_current_user_dependency()),  # noqa: B008
         ):
             return self.require_contributor(current_user)
 
@@ -96,7 +96,7 @@ class AuthDependencies:
         """Helper to create a dependency for require_admin"""
 
         def dependency(
-            current_user: dict = Depends(self._get_current_user_dependency()),
+            current_user: dict = Depends(self._get_current_user_dependency()),  # noqa: B008
         ):
             return self.require_admin(current_user)
 
@@ -114,7 +114,7 @@ class AuthDependencies:
         """Helper to create a dependency for require_groups_admin"""
 
         def dependency(
-            current_user: dict = Depends(self._get_current_user_dependency()),
+            current_user: dict = Depends(self._get_current_user_dependency()),  # noqa: B008
         ):
             return self.require_groups_admin(current_user)
 
@@ -133,7 +133,7 @@ class AuthDependencies:
         """Helper to create a dependency for require_viewer"""
 
         def dependency(
-            current_user: dict = Depends(self._get_current_user_dependency()),
+            current_user: dict = Depends(self._get_current_user_dependency()),  # noqa: B008
         ):
             return self.require_viewer(current_user)
 

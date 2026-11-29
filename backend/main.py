@@ -11,18 +11,20 @@ Routers included:
     - game_night: Game night event tracking and logging
 """
 
+import logging
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import os
-import logging
+
 from database_service import DatabaseService
 
 # Import routers from the routers package
 from routers import (
     admin_router,
     auth_router,
-    game_router,
     game_night_router,
+    game_router,
 )
 
 
@@ -114,8 +116,8 @@ class Application:
             """Initialize database tables on startup"""
             try:
                 self.db_service.initialize_database()
-            except Exception as e:
-                self.logger.error(f"Error during startup: {e}", exc_info=True)
+            except Exception:
+                self.logger.exception("Error during startup")
 
     def _include_routers(self, app: FastAPI):
         """

@@ -1,14 +1,15 @@
-from browser import window, timer
+from browser import timer, window
 from browser.local_storage import storage
+
 from auth import Auth
-from game_library_updater import GameLibraryUpdater
-from user_login import UserLogin
-from user_admin import UserAdmin
-from games_library import GamesLibrary
-from games_grid import GamesGrid
-from navigation import Navigation
 from current_user import CurrentUser
+from game_library_updater import GameLibraryUpdater
 from game_night import GameNight
+from games_grid import GamesGrid
+from games_library import GamesLibrary
+from navigation import Navigation
+from user_admin import UserAdmin
+from user_login import UserLogin
 
 
 class App:
@@ -55,7 +56,7 @@ _poll_interval = None
 
 def _check_auth_token():
     """Check for changes in authentication token and reload page if changed."""
-    global _previous_auth_token, _poll_interval
+    global _previous_auth_token
     current_token = storage.get("auth_token", None)
     if current_token != _previous_auth_token:
         timer.clear_interval(_poll_interval)

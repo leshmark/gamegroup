@@ -1,6 +1,8 @@
-from browser import ajax, window
-from browser.local_storage import storage
 import json
+
+from browser import ajax
+from browser.local_storage import storage
+
 from config import BASE_URL
 
 
@@ -53,7 +55,7 @@ class Auth:
             try:
                 error_data = json.loads(req.text)
                 error_msg = error_data.get("detail", "An error occurred")
-            except Exception:
+            except Exception:  # noqa: BLE001
                 error_msg = "Failed to send login link. Please try again."
             message_div.text = error_msg
             message_div.className = "message error"
@@ -84,7 +86,7 @@ class Auth:
                 try:
                     error_data = json.loads(req.text)
                     error_msg = error_data.get("detail", "Invalid email or PIN")
-                except Exception:
+                except Exception:  # noqa: BLE001
                     error_msg = "Login failed. Please check your email and PIN."
                 message_div.text = error_msg
                 message_div.className = "message error"

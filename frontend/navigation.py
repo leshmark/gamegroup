@@ -1,7 +1,9 @@
-from browser import document, window, ajax
-from browser.local_storage import storage
-from config import BASE_URL
 import json
+
+from browser import ajax, document, window
+from browser.local_storage import storage
+
+from config import BASE_URL
 
 
 class Navigation:

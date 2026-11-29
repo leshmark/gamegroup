@@ -9,5 +9,5 @@ try:
         if hasattr(window, "CONFIG") and hasattr(window.CONFIG, "BASE_URL")
         else "http://localhost:8000"
     )
-except Exception:
+except Exception:  # noqa: BLE001
     BASE_URL = "http://localhost:8000"

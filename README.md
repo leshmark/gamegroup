@@ -11,8 +11,21 @@ This project appears as a simple game group management system built using Brytho
 
 ### Authentication & Authorization
 - **Passwordless Email Authentication**: Magic link-based login system
-- **Three-tier Authorization**: Viewer, Contributor, and Admin roles with inheritance
+- **PIN Backup Login**: Argon2id-hashed PIN reactivates the last magic link when email isn't available
+- **Three-tier Authorization**: Viewer, Contributor, and Admin roles with inheritance, plus a `is_groups_admin` flag for game group administration
+- **Per-group Authorizations**: Roles are stored per game group (`game_group_users`); the JWT carries the cross-group union
 - **JWT Token Management**: Secure token-based session management
+
+### Game Groups
+- **Multiple Groups**: Create, edit, delete groups and manage membership (admin panel)
+- **Nav Group Switcher**: A dropdown in the navbar re-scopes the Games Library, Game Night, votes, and discussion to the selected group
+- **Group-scoped Data**: Votes, play sessions, and discussion comments are keyed per group; the library shows games owned by members of the selected group
+- **Per-group Logos**: Groups admins upload a PNG/JPEG/WebP/GIF logo (max 5 MB) shown in the nav; falls back to the site logo
+
+### Play Log & Discussion
+- **Log Play Sessions**: Date/time, location, game multi-select with search, Populate from Votes, notes
+- **Requested Games**: Top-voted games for next play, with inline vote toggles
+- **Discussion Comments**: Comment section for the upcoming game night (last 14 days or since the last logged session)
 
 ### Game Library Management
 - **Card Grid Display**: Visual game cards with pagination (20 per page)
@@ -22,11 +35,13 @@ This project appears as a simple game group management system built using Brytho
   - Manual form entry
   - BoardGameGeek URL scraping with auto-population
   - Bulk CSV upload
-- **Game Tracking**: Vote for next play and favorite games (per-user)
+- **Game Tracking**: Vote for next play and favorite games (per-user, per-group)
 - **Contributor Control**: Delete games from library
 
 ### Admin Features
-- **User Management**: Add, view, update authorizations, and delete users
+- **User Management**: Add, view, update authorizations, and delete users (scoped to the selected group)
+- **Game Group Management**: Group CRUD, membership, and logo upload (requires `is_groups_admin`)
+- **Vote History**: Per-game next-play vote counts for the last 12 weeks, filterable by group
 - **Image Updates**: Batch update missing game images from BoardGameGeek
 - **System Administration**: Manage all aspects of the application
 
@@ -54,15 +69,17 @@ This project appears as a simple game group management system built using Brytho
    cd gamegroup
    ```
 
-2. **Create environment file**
+2. **Create environment file(s)**
+
+   The Makefile loads `.env.<environment>` based on `ENVIRONMENT` (default: `dev`):
    ```bash
-   cp .env.example .env
+   cp .env.example .env.dev    # and/or .env.prod
    ```
-   Edit `.env` and configure required variables:
+   Edit the file(s) and configure required variables:
    - Database credentials (`DB_USER`, `DB_PASSWORD`, `DB_NAME`)
    - Email service credentials (`FORWARD_EMAIL_USER`, `FORWARD_EMAIL_PASSWORD`)
    - JWT secret key (`JWT_PRIVATE_KEY`)
-   - Domain names and allowed origins
+   - Domain names, ports, and allowed origins
 
 3. **Generate TLS certificates**
    
@@ -78,8 +95,9 @@ This project appears as a simple game group management system built using Brytho
 
 4. **Build and start services**
    ```bash
-   make dev
+   make ENVIRONMENT=dev dev
    ```
+   (`ENVIRONMENT` defaults to `dev`; use `ENVIRONMENT=prod` for the production stack. Always deploy to dev first.)
    This command will:
    - Build Docker images for frontend and backend
    - Start PostgreSQL database
@@ -88,13 +106,22 @@ This project appears as a simple game group management system built using Brytho
    - Follow logs for monitoring
 
 5. **Access the application**
-   - Frontend: `https://localhost:8443`
-   - Backend API: `https://localhost:8443/api`
-   - API Documentation: `https://localhost:8443/api/docs`
+
+   | | dev | prod |
+   |---|---|---|
+   | Frontend | `https://localhost:8444` (self-signed) | `https://gamegroup.marklesh.com` |
+   | Backend API | `https://localhost:8444/api` | `https://gamegroup.marklesh.com/api` |
+   | API Documentation | `https://localhost:8444/docs` | `https://gamegroup.marklesh.com/docs` |
 
 ## Startup/Development Instructions
 
 ### Common Commands
+
+All targets take `ENVIRONMENT=dev|prod` (default: `dev`). Compose projects are
+`gamegroup-dev` (`compose.yml` + `compose-dev.yml`) and `gamegroup-prod`
+(`compose.yml` only). Use the Makefile rather than raw `docker compose` — it
+loads `.env.<environment>` through make, which expands make-syntax values like
+`BACKEND_URL`.
 
 ```bash
 # Start development environment (rebuild + start + logs)
@@ -141,12 +168,15 @@ make ruff-fix
 ### Database Management
 
 ```bash
-# Backup database to backup.tar.gz
-make db-backup
+# Backup database to backup-<environment>-<timestamp>.tar.gz
+make ENVIRONMENT=dev db-backup
 
-# Restore database from backup.tar.gz
-make db-restore
+# Restore from the newest backup for the environment, or pick one:
+make ENVIRONMENT=dev db-restore
+make ENVIRONMENT=dev db-restore LAST_BACKUP=backup-dev-2026-11-27_234053.tar.gz
 ```
+
+Take a backup before any prod deploy: `make ENVIRONMENT=prod db-backup`.
 
 ### Upgrading PostgreSQL
 
@@ -166,7 +196,7 @@ make ENVIRONMENT=dev clean
 make ENVIRONMENT=dev up
 
 # 4. Restore the backup into the new volume
-make ENVIRONMENT=dev db-restore BACKUP=backup-dev-<timestamp>.tar.gz
+make ENVIRONMENT=dev db-restore LAST_BACKUP=backup-dev-<timestamp>.tar.gz
 ```
 
 Repeat for prod (`ENVIRONMENT=prod`). Do this while the app is idle to avoid
@@ -201,8 +231,8 @@ losing writes between the backup and restore.
 
 ### Troubleshooting
 
-- **Port conflicts**: Ensure ports 8082 (HTTP) and 8443 (HTTPS) are available
-- **Database connection issues**: Check `.env` file for correct credentials
+- **Port conflicts**: dev uses 8083 (HTTP) / 8444 (HTTPS) / 8001 (backend) / 5433 (Postgres); prod uses 8082 / 8443 / 8000 / 5432 — ensure the ports for your environment are available
+- **Database connection issues**: Check `.env.dev` / `.env.prod` for correct credentials
 - **Certificate errors**: Regenerate certificates with `make cert-dev`
 - **Permission issues**: Run `sudo chown -R $USER:$USER certs/` after certificate generation
 

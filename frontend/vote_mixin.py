@@ -1,6 +1,8 @@
+import json
+
 from browser import ajax, window
 from browser.local_storage import storage
-import json
+
 from config import BASE_URL
 
 

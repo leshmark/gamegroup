@@ -1,6 +1,8 @@
-from browser import ajax, document, window, timer
-from browser.local_storage import storage
 import json
+
+from browser import ajax, document, timer
+from browser.local_storage import storage
+
 from config import BASE_URL
 
 
@@ -33,7 +35,6 @@ class GamesLibrary:
             duration: How long to show the message in milliseconds
         """
         # This method is not used in games_library as each form has its own message div
-        pass
 
     def show_add_game_form(self):
         """Display the add game form"""
@@ -270,7 +271,7 @@ class GamesLibrary:
                 try:
                     error_data = json.loads(req.text)
                     message_div.text = f"Failed to add game: {error_data.get('detail', 'Unknown error')}"
-                except Exception:
+                except Exception:  # noqa: BLE001
                     message_div.text = f"Failed to add game. Status: {req.status}"
                 message_div.className = "message error"
 
@@ -355,7 +356,7 @@ class GamesLibrary:
                 try:
                     error_data = json.loads(req.text)
                     message_div.text = f"Failed to add game: {error_data.get('detail', 'Unknown error')}"
-                except Exception:
+                except Exception:  # noqa: BLE001
                     message_div.text = f"Failed to add game. Status: {req.status}"
                 message_div.className = "message error"
 
@@ -446,7 +447,7 @@ class GamesLibrary:
                     message_div.text = (
                         f"Upload failed: {error_data.get('detail', 'Unknown error')}"
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     message_div.text = f"Upload failed with status {req.status}"
                 message_div.className = "message error"
 

@@ -1,9 +1,11 @@
-import json
 import base64
+import json
+import logging
+import os
+
 import psycopg2
 import psycopg2.extensions
-import os
-import logging
+
 from db_definition import DatabaseDefinition
 
 # By default psycopg2 returns uuid[] columns as a raw string ('{uuid,uuid}')
@@ -54,8 +56,8 @@ class DatabaseService:
         try:
             self.definition.initialize()
             self._schema_cache = {}  # invalidate after schema changes
-        except Exception as e:
-            self.logger.error(f"Error initializing database: {e}", exc_info=True)
+        except Exception:
+            self.logger.exception("Error initializing database")
             raise
 
     def _get_table_columns(self, table_name: str) -> dict:
@@ -138,14 +140,14 @@ class DatabaseService:
         the live schema and ALLOWED_OPS whitelist respectively.
 
         Returns a list of dicts suitable for passing directly to read_table().
-        Raises ValueError on malformed input.
+        Raises ValueError or TypeError on malformed input.
         """
         try:
             conditions = json.loads(raw)
         except (json.JSONDecodeError, TypeError) as exc:
             raise ValueError("filter_criteria must be a JSON array") from exc
         if not isinstance(conditions, list):
-            raise ValueError("filter_criteria must be a JSON array")
+            raise TypeError("filter_criteria must be a JSON array")
         result = []
         for c in conditions:
             col = c.get("col")
@@ -194,16 +196,16 @@ class DatabaseService:
     def read_table(
         self,
         table_name: str,
-        filter_criteria: list = None,
-        columns: list = None,
-        sort_by: str = None,
+        filter_criteria: list | None = None,
+        columns: list | None = None,
+        sort_by: str | None = None,
         sort_order: str = "ASC",
-        limit: int = None,
-        offset: int = None,
+        limit: int | None = None,
+        offset: int | None = None,
         count_only: bool = False,
-        search_query: str = None,
-        search_columns: list = None,
-        group_by: str = None,
+        search_query: str | None = None,
+        search_columns: list | None = None,
+        group_by: str | None = None,
     ):
         """
         Read data from a specified table with optional filter criteria, sorting, and pagination
@@ -565,9 +567,8 @@ class DatabaseService:
                     else None,
                 }
                 errors.append(error_detail)
-                self.logger.error(
-                    f"Error upserting record in {table_name}: {e}", exc_info=True
-                )
+                self.logger.exception(
+                    f"Error upserting record in {table_name}")
             except Exception as e:
                 conn.rollback()
                 error_detail = {
@@ -579,10 +580,8 @@ class DatabaseService:
                     "id": None,
                 }
                 errors.append(error_detail)
-                self.logger.error(
-                    f"Unexpected error upserting record in {table_name}: {e}",
-                    exc_info=True,
-                )
+                self.logger.exception(
+                    f"Unexpected error upserting record in {table_name}",)
 
         conn.close()
         return (successful_ids, errors)
@@ -824,17 +823,14 @@ class DatabaseService:
                     "id": record_id if record_id else None,
                 }
                 errors.append(error_detail)
-                self.logger.error(
-                    f"Error deleting record from {table_name}: {e}", exc_info=True
-                )
+                self.logger.exception(
+                    f"Error deleting record from {table_name}")
             except Exception as e:
                 conn.rollback()
                 error_detail = {"identifier": identifier, "error": str(e), "id": None}
                 errors.append(error_detail)
-                self.logger.error(
-                    f"Unexpected error deleting record from {table_name}: {e}",
-                    exc_info=True,
-                )
+                self.logger.exception(
+                    f"Unexpected error deleting record from {table_name}",)
 
         conn.close()
         return (successful_ids, errors)
