@@ -54,7 +54,7 @@ class VoteMixin:
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix()}", True)
+        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix(sep='?')}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
@@ -104,7 +104,7 @@ class VoteMixin:
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix()}", True)
+        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix(sep='?')}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
