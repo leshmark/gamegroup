@@ -569,15 +569,7 @@ class DatabaseDefinition:
                 # group administration (see AuthDependencies.require_groups_admin).
                 {"game_group_id": default_group_id, "user_email": "marklesh@yahoo.com"},
                 {"authorizations": "is_contributor,is_admin,is_viewer,is_groups_admin"},
-            ),
-            (
-                {"game_group_id": default_group_id, "user_email": "dlesh@distributedworks.com"},
-                {"authorizations": "is_contributor,is_viewer"},
-            ),
-            (
-                {"game_group_id": default_group_id, "user_email": "mer.alialy@gmail.com"},
-                {"authorizations": "is_contributor,is_viewer"},
-            ),
+            )
         ]
         successful_ids, errors = self.db_service.upsert_records(
             "game_group_users", memberships
