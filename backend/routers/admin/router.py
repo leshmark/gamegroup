@@ -4,12 +4,15 @@ import base64
 import uuid
 
 import psycopg2
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 
+from ..auth.auth_service import AuthService
+from ..request_helpers import extract_base_url
 from .models import (
     GameGroupImageUpload,
     GameGroupMemberRequest,
     GameGroupUpsert,
+    MagicLinkRequest,
     UserUpsert,
 )
 from database_service import DatabaseService
@@ -30,6 +33,7 @@ class AdminRouter:
     def __init__(self):
         self.db_service = DatabaseService()
         self.auth_dependencies = AuthDependencies()
+        self.auth_service = AuthService(self.db_service)
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -145,6 +149,16 @@ class AdminRouter:
         ):
             """Upsert user information (admin access required)"""
             return self._upsert_user(user, current_user)
+
+        @router.post("/user/magic-link")
+        def issue_magic_link(
+            link_request: MagicLinkRequest,
+            request: Request,
+            current_user: dict = Depends(require_admin),
+        ):
+            """Generate a reusable (non-one-time) magic link for an existing
+            user and return it for out-of-band delivery (admin access required)"""
+            return self._issue_magic_link(link_request, request)
 
         @router.delete("/user/{username}")
         def delete_user(
@@ -366,6 +380,26 @@ class AdminRouter:
             raise
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete user: {str(e)}")
+
+    def _issue_magic_link(self, link_request: MagicLinkRequest, request: Request):
+        """Issue a reusable (non-one-time) magic link for an existing user.
+
+        Admin-only by construction: unlike the public request-link endpoint,
+        this one hands the link back to the caller for out-of-band delivery,
+        so it must never be reachable unauthenticated.
+        """
+        email = link_request.email
+        try:
+            if not self.auth_service.verify_user_exists(email):
+                raise HTTPException(status_code=404, detail=f"User '{email}' not found")
+            magic_link = self.auth_service.build_magic_link(
+                email, base_url=extract_base_url(request), one_time_link=False
+            )
+            return {"message": "Magic link generated", "magic_link": magic_link}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Magic Link generation error: {str(e)}")
 
     # ------------------------------------------------------------------
     # Game group administration

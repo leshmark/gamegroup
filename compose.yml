@@ -43,7 +43,9 @@ services:
       FORWARD_EMAIL_USER: ${FORWARD_EMAIL_USER}
       FORWARD_EMAIL_PASSWORD: ${FORWARD_EMAIL_PASSWORD}
       FROM_EMAIL: ${FROM_EMAIL:-noreply@gamegroup.com}
-      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-00000000-0000-0000-0000-000000000000}
+      # No default: compose itself errors out rather than injecting a
+      # well-known signing key (the backend also refuses to start without it).
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set in .env.<environment>}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
       # FlareSolverr proxy used by the BGG scraper to solve Cloudflare challenges

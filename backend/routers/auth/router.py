@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import Response
 import logging
 
+from ..request_helpers import extract_base_url
 from .models import AuthRequest, VerifyLinkRequest, SetPINRequest, LoginWithPINRequest
 from .auth_service import AuthService
 from .email_service import EmailService
@@ -144,23 +145,23 @@ class AuthRouter:
         )
 
     def _request_auth_link(self, auth_request: AuthRequest, request: Request):
-        email = auth_request.email
+        """Public login-link request.
 
-        forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        forwarded_host = request.headers.get("x-forwarded-host", request.url.hostname)
-        forwarded_port = request.headers.get("x-forwarded-port")
-        if forwarded_host and forwarded_host in ("localhost", "127.0.0.1"):
-            forwarded_host = request.url.hostname
-            base_url = f"{forwarded_proto}://{forwarded_host}:{forwarded_port}"
-        else:
-            base_url = f"{forwarded_proto}://{forwarded_host}"
+        Always issues a **one-time** link delivered only to the user's
+        mailbox; the link is never included in the API response, so an
+        unauthenticated caller cannot obtain a credential for someone else's
+        address.  The admin-only reusable-link path is
+        ``POST /api/v1/admin/user/magic-link``.
+        """
+        email = auth_request.email
+        base_url = extract_base_url(request)
         logger.info(f"Extracted base_url: {base_url}")
 
         send_link = True
         try:
             if self.auth_service.verify_user_exists(email):
                 magic_link = self.auth_service.build_magic_link(
-                    email, minutes=15, base_url=base_url, one_time_link=auth_request.one_time_link
+                    email, base_url=base_url, one_time_link=True
                 )
             else:
                 logger.warning(f"Authentication requested for non-existent email: {email}")
@@ -169,15 +170,14 @@ class AuthRouter:
             raise HTTPException(status_code=500, detail=f"Magic Link generation error: {str(e)}")
 
         try:
-            if send_link and auth_request.one_time_link:
+            if send_link:
                 self.email_service.send_auth_email(email, magic_link)
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to send authentication email: {str(e)}")
 
-        return {
-            "message": "Authentication link sent to your email",
-            "magic_link": magic_link if send_link else None,
-        }
+        # Same response whether or not the email exists (no user enumeration),
+        # and never the link itself.
+        return {"message": "Authentication link sent to your email"}
 
     def _verify_auth_link(self, verify_request: VerifyLinkRequest):
         try:

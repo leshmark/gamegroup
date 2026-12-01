@@ -4,8 +4,10 @@ from pydantic import BaseModel, EmailStr
 
 
 class AuthRequest(BaseModel):
+    # Public login request: always issues a one-time link that is delivered
+    # only to the user's mailbox (never returned in the response).  The
+    # reusable-link path lives behind admin auth: POST /admin/user/magic-link.
     email: EmailStr
-    one_time_link: bool = True
 
 
 class VerifyLinkRequest(BaseModel):

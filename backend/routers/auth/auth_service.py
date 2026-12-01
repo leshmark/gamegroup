@@ -6,6 +6,8 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
 
+from jwt_config import get_jwt_secret
+
 
 class AuthService:
     """Service for handling authentication token generation and management"""
@@ -19,9 +21,9 @@ class AuthService:
         """
         self.base_url = os.getenv("BASE_URL", "http://localhost:8080")
         self.db_service = db_service
-        self.jwt_secret = os.getenv(
-            "JWT_PRIVATE_KEY", "your-secret-key-change-in-production"
-        )
+        # No default: a misconfigured deploy must fail loudly rather than
+        # silently sign tokens with a well-known key (see jwt_config).
+        self.jwt_secret = get_jwt_secret()
         self.jwt_algorithm = "HS256"
         self._ph = PasswordHasher()
 
@@ -114,11 +116,13 @@ class AuthService:
         if token_data["used"]:
             raise ValueError("Token has already been used")
 
-        # Check if token is expired
-        if datetime.now(timezone.utc) > token_data["expires_at"] and token_data["one_time_link"]:
+        # Expiry is enforced for every link, one-time or reusable — a
+        # reusable (admin resend) link must not outlive its expires_at.
+        if datetime.now(timezone.utc) > token_data["expires_at"]:
             raise ValueError("Token has expired")
 
-        # Mark token as used only if it is one-time or was created more than 24 hours ago
+        # One-time links die on first use; reusable links stay valid until
+        # expiry but are retired once they are more than 24 hours old.
         elapsed = datetime.now(timezone.utc) - token_data["created_at"]
         if token_data["one_time_link"] or elapsed >= timedelta(hours=24):
             self.mark_token_as_used(token)
@@ -205,7 +209,8 @@ class AuthService:
             auths = user_data["authorizations"] or ""
             payload["authorizations"] = [k.strip() for k in auths.split(",") if k.strip()]
 
-        print(f"Creating JWT with payload: {payload}\n using secret: {self.jwt_secret}")
+        # Payload is logged by design; the signing secret never is.
+        print(f"Creating JWT with payload: {payload}")
         return jwt.encode(payload, self.jwt_secret, algorithm=self.jwt_algorithm)
 
     # ------------------------------------------------------------------

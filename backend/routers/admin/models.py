@@ -35,3 +35,9 @@ class GameGroupImageUpload(BaseModel):
 
 class GameGroupMemberRequest(BaseModel):
     email: EmailStr
+
+
+class MagicLinkRequest(BaseModel):
+    # Admin-only reusable login link for an existing user (out-of-band
+    # delivery); the public request-link endpoint never returns a link.
+    email: EmailStr

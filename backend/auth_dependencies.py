@@ -1,14 +1,16 @@
-import os
-
 import jwt
 from fastapi import Depends, Header, HTTPException
+
+from jwt_config import get_jwt_secret
 
 
 class AuthDependencies:
     """Class to handle authentication dependencies for FastAPI endpoints"""
 
     def __init__(self):
-        self.jwt_secret = os.getenv("JWT_PRIVATE_KEY")
+        # No default: startup fails loudly if JWT_PRIVATE_KEY is missing
+        # (see jwt_config), so the secret is guaranteed here.
+        self.jwt_secret = get_jwt_secret()
         self.jwt_algorithm = "HS256"
 
     def verify_jwt_token(self, token: str) -> dict:
@@ -24,12 +26,8 @@ class AuthDependencies:
         Raises:
             HTTPException: If token is invalid or expired
         """
-        if not self.jwt_secret:
-            print("JWT secret not configured")
-            raise HTTPException(status_code=500, detail="JWT secret not configured")
-
         try:
-            print(f"Verifying JWT token: {token} with secret: {self.jwt_secret}")
+            # Never log the token or the secret — docker logs are readable.
             payload = jwt.decode(
                 token, self.jwt_secret, algorithms=[self.jwt_algorithm]
             )
@@ -51,7 +49,6 @@ class AuthDependencies:
             raise HTTPException(status_code=401, detail="Invalid authentication scheme")
 
         token = authorization.replace("Bearer ", "")
-        print(f"Received token: {token}")
         user = self.verify_jwt_token(token)
 
         if "email" not in user:
@@ -63,8 +60,7 @@ class AuthDependencies:
         """Helper to create a dependency for get_current_user"""
 
         def dependency(authorization: str | None = Header(None)):
-            # output to log the provided authorization header
-            print(f"Authorization header: {authorization}")
+            # The header carries the JWT — do not log it.
             return self.get_current_user(authorization)
 
         return dependency
