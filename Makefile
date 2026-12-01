@@ -16,12 +16,13 @@ DOCKER_FILES := -f compose.yml -f compose-dev.yml
 else
 DOCKER_FILES := -f compose.yml
 endif
-# Database backup naming: backup-<ENVIRONMENT>-<YYYY-MM-DD_HHMMSS>.tar.gz
+# Database backup naming: backups/backup-<ENVIRONMENT>-<YYYY-MM-DD_HHMMSS>.tar.gz
 # Override with: make db-backup BACKUP_TS=2026-11-04
+BACKUP_DIR  ?= backups
 BACKUP_TS   ?= $(shell date +%Y-%m-%d_%H%M%S)
-BACKUP_FILE ?= backup-$(ENVIRONMENT)-$(BACKUP_TS).tar.gz
+BACKUP_FILE ?= $(BACKUP_DIR)/backup-$(ENVIRONMENT)-$(BACKUP_TS).tar.gz
 # Latest backup for the active environment (used as db-restore default)
-LAST_BACKUP      ?= $(shell ls -1t backup-$(ENVIRONMENT)-*.tar.gz 2>/dev/null | head -n 1)
+LAST_BACKUP      ?= $(shell ls -1t $(BACKUP_DIR)/backup-$(ENVIRONMENT)-*.tar.gz 2>/dev/null | head -n 1)
 
 # Print configuration banner before any target runs
 $(info )
@@ -43,7 +44,7 @@ DOCKER := $(shell command -v docker 2>/dev/null || echo docker)
 DOCKER_COMPOSE := $(shell if $(DOCKER) compose version >/dev/null 2>&1; then echo "$(DOCKER) compose"; elif command -v docker-compose >/dev/null 2>&1; then echo "docker-compose"; else echo "$(DOCKER) compose"; fi)
 
 .PHONY: help dev rebuild build up down restart logs logs-follow clean ps cert-dev cert-prod ruff ruff-format ruff-fix
-.PHONY: db-backup db-restore
+.PHONY: db-backup db-restore sync-dev
 
 ##@ General
 help: ## Show this help message
@@ -81,20 +82,31 @@ ps: ## List running containers
 	$(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} ps
 
 ##@ Local Database Backup & Restore
-db-backup: ## Backup the database to backup-<ENVIRONMENT>-<date>.tar.gz
+db-backup: ## Backup the database to backups/backup-<ENVIRONMENT>-<date>.tar.gz
 	@echo "Creating database backup..."
-	$(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} exec -T postgres pg_dump -U $${DB_USER:-postgres} -F t $${DB_NAME:-gamegroup} > backup-$(ENVIRONMENT)-$(BACKUP_TS).tar
-	gzip -f backup-$(ENVIRONMENT)-$(BACKUP_TS).tar
+	@mkdir -p $(BACKUP_DIR)
+	$(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} exec -T postgres pg_dump -U $${DB_USER:-postgres} -F t $${DB_NAME:-gamegroup} > $(BACKUP_FILE).tar
+	gzip -f $(BACKUP_FILE).tar
 	@echo "Database backup saved to ./$(BACKUP_FILE)"
 
-db-restore: ## Restore the database from a backup (BACKUP=<file>, default: newest for ENVIRONMENT)
+db-restore: ## Restore the database from a backup (LAST_BACKUP=<file>, default: newest for ENVIRONMENT)
 	@if [ -z "$(LAST_BACKUP)" ] || [ ! -f "$(LAST_BACKUP)" ]; then \
-		echo "Error: no backup found for $(ENVIRONMENT). Use: make db-restore BACKUP=backup-$(ENVIRONMENT)-<date>.tar.gz"; \
+		echo "Error: no backup found in $(BACKUP_DIR)/ for $(ENVIRONMENT). Use: make db-restore BACKUP=$(BACKUP_DIR)/backup-$(ENVIRONMENT)-<date>.tar.gz"; \
 		exit 1; \
 	fi
 	@echo "Restoring database from $(LAST_BACKUP)..."
 	gunzip -c $(LAST_BACKUP) | $(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} exec -T postgres pg_restore -U $${DB_USER:-postgres} -d $${DB_NAME:-gamegroup} -c --if-exists
-	@echo "Database restored from $(BACKUP)"
+	@echo "Database restored from $(LAST_BACKUP)"
+
+sync-dev: ## Sync the dev database from the latest prod backup (always targets gamegroup-dev)
+	@PROD_BACKUP=$$(ls -1t $(BACKUP_DIR)/backup-prod-*.tar.gz 2>/dev/null | head -n 1); \
+	if [ -z "$$PROD_BACKUP" ]; then \
+		echo "Error: no prod backup found in $(BACKUP_DIR)/. Run: make ENVIRONMENT=prod db-backup"; \
+		exit 1; \
+	fi; \
+	echo "Syncing dev database from $$PROD_BACKUP..."; \
+	gunzip -c $$PROD_BACKUP | $(DOCKER_COMPOSE) -p gamegroup-dev exec -T postgres pg_restore -U $${DB_USER:-postgres} -d $${DB_NAME:-gamegroup} -c --if-exists; \
+	echo "dev synced from $$PROD_BACKUP"
 
 ##@ Code Quality
 ruff: ## Run ruff linting on Python code

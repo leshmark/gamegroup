@@ -3,3 +3,4 @@
 .env.prod
 .env.test
 *.pyc
+backups/
