@@ -3136,3 +3136,10 @@ footer {
 .nav-group-select:hover {
     color: #3498db;
 }
+
+/* Voters line under the Requested games grid */
+.requested-games-voters {
+    margin: 0.5rem 0 0;
+    font-size: 0.85rem;
+    color: #7f8c8d;
+}

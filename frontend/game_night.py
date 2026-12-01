@@ -56,6 +56,7 @@ class GameNight(VoteMixin):
     def load(self):
         """Load all three sub-sections of the game night page"""
         self._load_requested_games()
+        self._load_voters()
         self._bind_log_form_btn()
         self._load_sessions(page=1)
         self._load_all_games_for_dropdown()
@@ -185,6 +186,37 @@ class GameNight(VoteMixin):
         req = ajax.Ajax()
         req.bind("complete", on_complete)
         req.open("GET", f"{BASE_URL}/api/v1/game-night/requested-games?limit=10{self._group_suffix()}", True)
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send()
+
+    def on_votes_changed(self):
+        """Refresh the voters line after a vote toggle succeeds (VoteMixin hook)."""
+        self._load_voters()
+
+    def _load_voters(self):
+        """Show which members have cast a next-play vote — names only, not what
+        they voted for — so it is visible who has not weighed in yet."""
+        container = document.get(selector="#requested-games-voters")
+        if not container:
+            return
+        container[0].innerHTML = "Loading…"
+
+        def on_complete(req):
+            if req.status == 200:
+                data = json.loads(req.text)
+                voters = data.get("voters", [])
+                if voters:
+                    container[0].innerHTML = "Voted: " + ", ".join(voters)
+                else:
+                    container[0].innerHTML = "No one has voted yet."
+            else:
+                container[0].innerHTML = ""
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/game-night/voters{self._group_suffix(sep='?')}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
