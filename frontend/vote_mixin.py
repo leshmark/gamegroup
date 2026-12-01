@@ -17,6 +17,11 @@ class VoteMixin:
         """Fallback notification – subclasses should override for inline display."""
         window.alert(message)
 
+    def on_votes_changed(self):
+        """Hook called after a successful vote toggle, so consumers can refresh
+        vote-dependent UI (e.g. the voters list). Default: no-op."""
+        pass
+
     def _group_suffix(self, sep="&"):
         """Query-string suffix scoping a vote request to the nav-selected game
         group (persisted in localStorage by the nav group switcher)."""
@@ -66,6 +71,7 @@ class VoteMixin:
         def on_complete(req):
             if req.status == 200:
                 self._fetch_updated_vote_state(game_id, button, original_text)
+                self.on_votes_changed()
             else:
                 self._restore_vote_button(button, original_text)
                 self.show_notification(

@@ -80,6 +80,18 @@ class GameNightRouter:
             group_id = self._resolve_group_internal_id(game_group_id)
             return self._get_vote_counts(game_ids, current_user, game_group_id=group_id)
 
+        @router.get("/voters")
+        def get_voters(
+            game_group_id: str = None,
+            current_user: dict = Depends(require_viewer),
+        ):
+            """Retrieve the usernames of members with active next-play votes
+            (viewer access required). Only *that* a member voted is exposed —
+            not what they voted for or their vote values. Optionally scope to a
+            game group via its external GUID7 id (?game_group_id=...)."""
+            group_id = self._resolve_group_internal_id(game_group_id)
+            return self._get_voters(current_user, game_group_id=group_id)
+
         @router.get("/group-members")
         def get_group_members(
             game_group_id: str = None,
@@ -354,6 +366,38 @@ class GameNightRouter:
             raise
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to retrieve vote counts: {str(e)}")
+
+    def _get_voters(self, current_user: dict, game_group_id: int = None):
+        """Distinct usernames of members with an active next-play vote.
+
+        Uses the same activity window as the requested-games grid (votes since
+        the last logged session, at most 14 days back) and the same group
+        scoping, so the list matches the votes shown above it. Only the
+        username is exposed — never the vote value or which game was voted on.
+        """
+        try:
+            cutoff = self._get_vote_cutoff(current_user, game_group_id)
+            where_group = "AND v.game_group_id = %s" if game_group_id is not None else ""
+            query = f"""
+                SELECT DISTINCT COALESCE(NULLIF(u.username, ''), v.user_email) AS username
+                FROM game_votes v
+                LEFT JOIN users u ON u.email = v.user_email
+                WHERE v.created_at > %s {where_group}
+                ORDER BY username
+            """
+            params = [cutoff]
+            if game_group_id is not None:
+                params.append(game_group_id)
+            conn = self.db_service.get_connection()
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(query, params)
+                    voters = [row[0] for row in cursor.fetchall()]
+            finally:
+                conn.close()
+            return {"voters": voters, "cutoff": cutoff.isoformat()}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to retrieve voters: {str(e)}")
 
     def _get_requested_games(self, limit: int, current_user: dict, game_group_id: int = None):
         try:
