@@ -35,6 +35,7 @@ class GameNight(VoteMixin):
         self.current_user = current_user
         self._current_page = 1
         self._all_games = []  # populated when section is shown
+        self._group_members = []  # populated when section is shown (attendee picker)
         self._pending_game_id = None  # game highlighted in the <select>
         self._pending_game_title = None
 
@@ -58,6 +59,7 @@ class GameNight(VoteMixin):
         self._bind_log_form_btn()
         self._load_sessions(page=1)
         self._load_all_games_for_dropdown()
+        self._load_group_members()
         self._show_hide_log_play_button()
         self._load_discussion()
 
@@ -226,6 +228,10 @@ class GameNight(VoteMixin):
                 <input type="hidden" id="games-played-data" name="games_played" value="[]">
             </div>
             <div class="form-group">
+                <label>Attendees:</label>
+                <div id="session-attendees" class="game-night-attendee-list">Loading members…</div>
+            </div>
+            <div class="form-group">
                 <button type="button" id="populate-from-votes-btn" class="submit-btn secondary-btn">
                     Populate from Votes
                 </button>
@@ -267,6 +273,46 @@ class GameNight(VoteMixin):
         cancel_btn = document.get(selector="#cancel-log-play-btn")
         if cancel_btn:
             cancel_btn[0].bind("click", lambda e: self._hide_log_form())
+
+        self._render_attendee_list()
+
+    def _load_group_members(self):
+        """Fetch the current game group's members for the attendee multi-select"""
+
+        def on_complete(req):
+            if req.status == 200:
+                data = json.loads(req.text)
+                self._group_members = data.get("members", [])
+                # Refresh the picker if the form happens to be open already
+                self._render_attendee_list()
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/game-night/group-members{self._group_suffix(sep='?')}", True)
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send()
+
+    def _render_attendee_list(self):
+        """Render the group members as checkboxes in the open form (if any)"""
+        container = document.get(selector="#session-attendees")
+        if not container:
+            return
+        if not self._group_members:
+            container[0].innerHTML = "<span class='game-night-attendee-empty'>No group members found.</span>"
+            return
+        html = ""
+        for m in self._group_members:
+            email = m.get("email", "")
+            # Usernames only in the picker; the email rides along as data
+            username = m.get("username") or email
+            html += (
+                f'<label class="game-night-attendee-option">'
+                f'<input type="checkbox" class="session-attendee-check" data-email="{email}">'
+                f"{username}</label>"
+            )
+        container[0].innerHTML = html
 
     def _load_all_games_for_dropdown(self):
         """Fetch a full game list (id + title) for the game picker"""
@@ -450,6 +496,10 @@ class GameNight(VoteMixin):
             "location": location_el[0].value if location_el else "",
             "games_played": [g["id"] for g in self._get_selected_games()],
             "notes": notes_el[0].value if notes_el else "",
+            "attendees": [
+                cb.attrs["data-email"]
+                for cb in document.select(".session-attendee-check:checked")
+            ],
         }
         gid = storage.get("game_group_id", "")
         if gid:
@@ -531,6 +581,10 @@ class GameNight(VoteMixin):
                         else "No games recorded"
                     )
                     session_id = s.get("external_id", "")
+                    # Backend resolves attendee emails to usernames; the view
+                    # shows names only, never emails.
+                    attendee_names = s.get("attendee_names") or []
+                    attendees_html = ", ".join(attendee_names)
 
                     is_admin = (
                         self.current_user
@@ -553,6 +607,7 @@ class GameNight(VoteMixin):
                             {delete_btn}
                         </div>
                         <div class="game-night-session-games"><strong>Games:</strong> {games_html}</div>
+                        {f'<div class="game-night-session-attendees"><strong>Attendees:</strong> {attendees_html}</div>' if attendees_html else ""}
                         {f'<div class="game-night-session-notes"><strong>Notes:</strong> {notes}</div>' if notes else ""}
                     </div>
                     """
@@ -572,13 +627,14 @@ class GameNight(VoteMixin):
                     0
                 ].innerHTML = f"<p>Failed to load sessions. Status: {req.status}</p>"
 
-        now = str(window.Date.new().toISOString())
-        fc = json.dumps([{"col": "session_date", "op": "<=", "val": now}])
+        # No session_date filter: a session logged with the form's default
+        # (next Tuesday 18:00) can be in the future, and hiding it made the
+        # save look like it had failed.
         req = ajax.Ajax()
         req.bind("complete", on_complete)
         req.open(
             "GET",
-            f"{BASE_URL}/api/v1/game-night?limit={self.SESSIONS_PER_PAGE}&offset={offset}&filter_criteria={window.encodeURIComponent(fc)}{self._group_suffix()}",
+            f"{BASE_URL}/api/v1/game-night?limit={self.SESSIONS_PER_PAGE}&offset={offset}{self._group_suffix()}",
             True,
         )
         req.set_header(

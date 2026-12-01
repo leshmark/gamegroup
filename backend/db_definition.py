@@ -44,6 +44,7 @@ class DatabaseDefinition:
         self.Initialize_game_group_users_table(default_group_id)
         self.create_game_votes_table()
         self.create_game_night_sessions_table()
+        self.add_session_attendees_column_if_missing()
         self.create_game_night_comments_table()
         self.create_games_users_table()
         self.migrate_game_votes_to_external_game_ref()
@@ -293,6 +294,7 @@ class DatabaseDefinition:
             location VARCHAR(500),
             games_played UUID[],
             notes TEXT,
+            attendees TEXT[],
             logged_by VARCHAR(255) NOT NULL,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -312,6 +314,31 @@ class DatabaseDefinition:
             conn.rollback()
             self.logger.exception(
                 "Error creating game_night_sessions table")
+            raise
+        finally:
+            conn.close()
+
+    def add_session_attendees_column_if_missing(self):
+        """Add the attendees column to game_night_sessions (idempotent).
+
+        ``attendees`` is a TEXT[] of group-member emails the host marked as
+        present at the session.  Added via ALTER so databases created before
+        the feature gain the column on the next startup.
+        """
+        alter_queries = """
+        ALTER TABLE game_night_sessions ADD COLUMN IF NOT EXISTS attendees TEXT[];
+        """
+
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(alter_queries)
+                conn.commit()
+                self.logger.info("game_night_sessions.attendees column ensured")
+        except psycopg2.Error:
+            conn.rollback()
+            self.logger.exception(
+                "Error adding game_night_sessions.attendees column")
             raise
         finally:
             conn.close()
