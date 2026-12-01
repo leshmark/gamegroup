@@ -221,15 +221,7 @@ class DatabaseDefinition:
             (
                 {"email": "marklesh@yahoo.com"},  # key fields to locate record
                 {"username": "lesh"},
-            ),
-            (
-                {"email": "dlesh@distributedworks.com"},
-                {"username": "dlesh"},
-            ),
-            (
-                {"email": "mer.alialy@gmail.com"},
-                {"username": "mer"},
-            ),
+            )
         ]
         successful_ids, errors = self.db_service.upsert_records("users", users)
 
