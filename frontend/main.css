@@ -1369,9 +1369,31 @@ footer {
 }
 
 .game-night-session-games,
+.game-night-session-attendees,
 .game-night-session-notes {
     font-size: 0.9rem;
     margin-top: 0.3rem;
+}
+
+/* Attendee multi-select in the log-play form (one member per row) */
+.game-night-attendee-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.25rem;
+    font-size: 0.9rem;
+}
+
+.game-night-attendee-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+}
+
+.game-night-attendee-empty {
+    color: var(--text-muted, #666);
+    font-style: italic;
 }
 
 .secondary-btn {
@@ -2751,9 +2773,31 @@ footer {
 }
 
 .game-night-session-games,
+.game-night-session-attendees,
 .game-night-session-notes {
     font-size: 0.9rem;
     margin-top: 0.3rem;
+}
+
+/* Attendee multi-select in the log-play form (one member per row) */
+.game-night-attendee-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.25rem;
+    font-size: 0.9rem;
+}
+
+.game-night-attendee-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+}
+
+.game-night-attendee-empty {
+    color: var(--text-muted, #666);
+    font-style: italic;
 }
 
 .secondary-btn {

@@ -80,6 +80,17 @@ class GameNightRouter:
             group_id = self._resolve_group_internal_id(game_group_id)
             return self._get_vote_counts(game_ids, current_user, game_group_id=group_id)
 
+        @router.get("/group-members")
+        def get_group_members(
+            game_group_id: str = None,
+            current_user: dict = Depends(require_viewer),
+        ):
+            """Retrieve the members of a game group (viewer access required).
+            Feeds the session form's attendee multi-select. Optionally scope to
+            a game group via its external GUID7 id (?game_group_id=...)."""
+            group_id = self._resolve_group_internal_id(game_group_id)
+            return self._get_group_members(group_id)
+
         @router.delete("/{session_id}")
         def delete_game_night_session(
             session_id: str,
@@ -155,6 +166,37 @@ class GameNightRouter:
             raise HTTPException(status_code=500, detail="Default game group is missing")
         return rows[0]["id"]
 
+    def _get_group_members(self, game_group_id: int):
+        """Return the members of a game group (email + username), read from the
+        game_group_users junction joined against users."""
+        try:
+            memberships = self.db_service.read_table(
+                table_name="game_group_users",
+                filter_criteria=[
+                    {"col": "game_group_id", "op": "=", "val": game_group_id}
+                ],
+                columns=["user_email", "authorizations"],
+            )
+            emails = [m["user_email"] for m in memberships]
+            username_map = {}
+            if emails:
+                users = self.db_service.read_table(
+                    table_name="users",
+                    filter_criteria=[{"col": "email", "op": "IN", "val": emails}],
+                    columns=["email", "username"],
+                )
+                username_map = {u["email"]: u.get("username") or "" for u in users}
+            members = [
+                {
+                    "email": m["user_email"],
+                    "username": username_map.get(m["user_email"], ""),
+                }
+                for m in memberships
+            ]
+            return {"members": members}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to retrieve group members: {str(e)}")
+
     def _get_game_night_sessions(self, limit: int, offset: int, current_user: dict, filter_criteria: list = None, game_group_id: int = None):
         try:
             combined_filter = list(filter_criteria) if filter_criteria else []
@@ -176,6 +218,26 @@ class GameNightRouter:
                 count_only=True,
             )
 
+            # Resolve attendee emails to usernames once for the whole page —
+            # the session view shows names, never emails.  Attendees whose user
+            # record no longer exists are omitted from the display (the raw
+            # emails stay on the row).
+            attendee_emails = {
+                email
+                for session in sessions
+                for email in (session.get("attendees") or [])
+            }
+            username_map = {}
+            if attendee_emails:
+                users = self.db_service.read_table(
+                    table_name="users",
+                    filter_criteria=[
+                        {"col": "email", "op": "IN", "val": list(attendee_emails)}
+                    ],
+                    columns=["email", "username"],
+                )
+                username_map = {u["email"]: u.get("username") or "" for u in users}
+
             # Enrich each session with game titles for the games_played IDs
             enriched_sessions = []
             for session in sessions:
@@ -190,6 +252,11 @@ class GameNightRouter:
                     enriched["games_played_details"] = games
                 else:
                     enriched["games_played_details"] = []
+                enriched["attendee_names"] = [
+                    username_map[email]
+                    for email in (session.get("attendees") or [])
+                    if username_map.get(email)
+                ]
                 enriched_sessions.append(enriched)
 
             return {
@@ -209,10 +276,22 @@ class GameNightRouter:
             # game_group_id arrives as an external GUID7 string; store the
             # resolved internal integer id on the session row.
             data_fields = session.model_dump(exclude_none=True, exclude={"game_group_id"})
-            data_fields["game_group_id"] = self._resolve_group_internal_id(
-                session.game_group_id
-            )
+            group_id = self._resolve_group_internal_id(session.game_group_id)
+            data_fields["game_group_id"] = group_id
             data_fields["logged_by"] = current_user["email"]
+
+            # Attendees must be members of the session's game group — the form
+            # only offers members, and this keeps arbitrary emails out of the row.
+            if session.attendees:
+                member_emails = {
+                    m["email"] for m in self._get_group_members(group_id)["members"]
+                }
+                unknown = [e for e in session.attendees if e not in member_emails]
+                if unknown:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Attendees are not members of this game group: {', '.join(unknown)}",
+                    )
 
             successful_ids, errors = self.db_service.upsert_records(
                 "game_night_sessions",
@@ -333,8 +412,13 @@ class GameNightRouter:
             raise HTTPException(status_code=500, detail=f"Failed to delete game night session: {str(e)}")
 
     def _get_comment_cutoff(self, current_user: dict, game_group_id: int = None) -> datetime:
-        """Return the cutoff datetime: max(14 days ago, last session date in the group)."""
-        fourteen_days_ago = datetime.now(timezone.utc) - timedelta(days=14)
+        """Return the cutoff datetime: max(14 days ago, last session date in the group).
+
+        Capped at now: a session can be logged with a future date (the form
+        defaults to next Tuesday 18:00), and an uncapped future cutoff would
+        hide every discussion comment."""
+        now = datetime.now(timezone.utc)
+        fourteen_days_ago = now - timedelta(days=14)
         latest = self._get_game_night_sessions(
             limit=1, offset=0, current_user=current_user, game_group_id=game_group_id
         )
@@ -345,7 +429,7 @@ class GameNightRouter:
                 latest_session_date = datetime.fromisoformat(latest_session_date)
                 if latest_session_date.tzinfo is None:
                     latest_session_date = latest_session_date.replace(tzinfo=timezone.utc)
-            return max(fourteen_days_ago, latest_session_date)
+            return min(now, max(fourteen_days_ago, latest_session_date))
         return fourteen_days_ago
 
     def _get_discussion_comments(self, current_user: dict, game_group_id: int = None):

@@ -89,6 +89,7 @@
     - Free-text location field
     - Multi-select game picker with search
     - "Populate from Votes" button pre-fills games from the requested-games table
+    - Attendees multi-select: checkbox list of the selected group's members; stored as an array of emails on the session row, displayed as usernames in the session view
     - Free-text notes field
 - **Discuss upcoming play session**
     - Comment section for users to post comments about the upcoming game night session
@@ -255,8 +256,9 @@ All record identifiers exposed in routes and JSON payloads are **external IDs**:
 - `POST /api/v1/game/{game_id}/vote` - Record or remove a next-play vote for a game by external GUID7 id, optionally scoped by `game_group_id` (viewer access required)
 
 #### Play Log (`/api/v1/game-night`)
-- `GET /api/v1/game-night` - Retrieve paginated game night sessions in reverse chronological order, optionally filtered by `game_group_id` (external GUID7) (viewer access required)
-- `POST /api/v1/game-night` - Create a new game night session entry, optionally scoped to a `game_group_id` (contributor access required)
+- `GET /api/v1/game-night` - Retrieve paginated game night sessions in reverse chronological order, optionally filtered by `game_group_id` (external GUID7) (viewer access required). Each session carries `attendees` (member emails) plus `attendee_names` (usernames resolved server-side for display)
+- `POST /api/v1/game-night` - Create a new game night session entry, optionally scoped to a `game_group_id` (contributor access required). Optional `attendees` is a list of group-member emails; any email not a member of the session's group is rejected with 400
+- `GET /api/v1/game-night/group-members` - Retrieve the selected game group's members (email + username) for the session form's attendee multi-select, optionally filtered by `game_group_id` (viewer access required)
 - `GET /api/v1/game-night/requested-games` - Retrieve the top voted games for next play, optionally filtered by `game_group_id` (viewer access required)
 - `GET /api/v1/game-night/vote-counts` - Retrieve active next-play vote counts per game, optionally filtered by comma-separated external GUID7 game ids and by `game_group_id` (viewer access required)
 - `DELETE /api/v1/game-night/{session_id}` - Delete a game night session by external GUID7 id (admin access required)
@@ -553,6 +555,7 @@ class GameNight {
     - current_user: CurrentUser
     - _current_page: int
     - _all_games: list
+    - _group_members: list
     - _pending_game_id: int
     - _pending_game_title: String
     + load(): void
@@ -566,6 +569,8 @@ class GameNight {
     - _load_requested_games(): void
     - _render_log_form(): void
     - _load_all_games_for_dropdown(): void
+    - _load_group_members(): void
+    - _render_attendee_list(): void
     - _update_game_select(query): void
     - _handle_game_search(event): void
     - _handle_select_change(event): void
@@ -723,6 +728,7 @@ skinparam linetype polyline
         - _build_router(): APIRouter
         - _get_game_night_sessions(limit, offset, current_user, filter_criteria, game_group_id): dict
         - _create_game_night_session(session, current_user): dict
+        - _get_group_members(game_group_id): dict
         - _get_requested_games(limit, current_user, game_group_id): dict
         - _get_vote_cutoff(current_user, game_group_id): datetime
         - _get_vote_counts(game_ids, current_user, game_group_id): dict
@@ -762,6 +768,7 @@ skinparam linetype polyline
         + Initialize_users_table(): void
         + create_game_votes_table(): void
         + create_game_night_sessions_table(): void
+        + add_session_attendees_column_if_missing(): void
         + create_game_night_comments_table(): void
         + create_game_groups_table(): void
         + Initialize_game_groups_table(): void
@@ -1134,6 +1141,7 @@ rectangle "Game Groups & Game Night (scoped per group)" as game_groups_rect {
         location : VARCHAR(500)
         games_played : UUID[] <<soft link>>
         notes : TEXT
+        attendees : TEXT[] <<soft link>>
         * logged_by : VARCHAR(255) <<soft link>>
         created_at : TIMESTAMPTZ
         updated_at : TIMESTAMPTZ
@@ -1160,6 +1168,7 @@ users }o....o{ games_users : "email → user_email"
 users }o....o{ game_group_users : "email → user_email"
 users }o....o{ game_votes : "email → user_email"
 users }o....o{ game_night_sessions : "email → logged_by"
+users }o....o{ game_night_sessions : "email → attendees[]"
 users }o....o{ game_night_comments : "email → author_email"
 games }o....o{ games_users : "external_id → game_external_id"
 games }o....o{ game_votes : "external_id → game_external_id"
@@ -1207,7 +1216,9 @@ game_groups }o....o{ game_night_comments : "id → game_group_id"
     - Frontend: filter the 12-week vote history table to the selected group
     - Tests: unit tests for group CRUD and membership endpoints (including the non-empty/"Default" delete guards)
 - [x] TODO: Add multiple game group capability — nav group switcher with group-scoped game-night/vote/discussion endpoints (PR #98), game library scoped to the selected group via `owner_email` membership (PR #99), and per-group logo upload shown in the nav logo (PR #100)
-- [ ] TODO: Add a "Who's coming?" section to the Game Night page that shows which users have RSVP'd to the next game night session and allows users to RSVP themselves. This would be a simple display of users who have RSVP'd, with a button to toggle their RSVP status. The backend would need to store the RSVP status for each user. The frontend would handle display of the RSVP list similarly to how the requested games are displayed, where RSVPs are shown for the last 14 days or since the last game night session was logged. This would allow users to see who is planning to attend and help with planning for game nights.
+- [x] TODO: Add an attended list to the game_night_sessions table (and the session form) so the host can mark who attended should be a multi-select of the group's members, stored as an array of emails in the session row. The session view should show the list of attendees, and the CSV export should include it too.
+    - Implemented: `game_night_sessions.attendees TEXT[]` (CREATE + idempotent `add_session_attendees_column_if_missing()` ALTER), `attendees: Optional[List[EmailStr]]` on `GameNightSessionCreate` with group-membership validation (400 for non-members), new `GET /api/v1/game-night/group-members` feeding the form's checkbox multi-select, and the session view showing attendees as usernames (`attendee_names` resolved server-side; emails never displayed).
+    - Follow-up (deferred by choice): the CSV half is not done — the app has no game-night session CSV export (only the game-library export), so "the CSV export should include it" needs a new sessions export first.
 - [ ] TODO: Add join functionality to database service
 ##### Security
 - [x] TODO: Fix stored XSS in discussion posts (the "cross-site request" TODO — confirmed by code review to be cross-site *scripting*, not CSRF). `_render_discussion_comments` (`frontend/game_night.py:672`) interpolates `comment_text`, `display_name`, and `comment_id` into an HTML string assigned via `innerHTML` with no escaping, and `_post_discussion_comment` (`backend/routers/game_night/router.py:369`) stores the text and the guest-supplied `contributor_name` raw. A comment body or guest display name like `<img src=x onerror=…>` executes in every viewer's browser (including admins) and can steal the JWT from `localStorage`. Fix: escape on render (or build nodes with `textContent`). The same unescaped f-string→`innerHTML` pattern appears elsewhere (session notes, game titles) — audit it too.   Fixed at the API boundary instead of per-template (an earlier per-template slot pattern was reverted — it broke rendering): `backend/escaping_response.py` defines `EscapingJSONResponse`, set as the FastAPI `default_response_class` (with exception handlers so `HTTPException`/`RequestValidationError` payloads are escaped too). Every string value in every JSON response has `<`, `>`, `&`, `"`, `'` replaced with HTML entities, so all f-string→`innerHTML` interpolation sites — discussion comments, session notes, game titles, the single-quoted `data-favorited-by` attribute — render injected markup as text. Storage stays raw; escaping happens only on the way out. Routes returning `Response`/`FileResponse` directly (group logo image, CSV export) bypass it, and no API route serves HTML. Verified in dev: a game created with `<script>`/`<img onerror>`/quote payloads came back fully escaped from the API while the DB kept the raw text (test game deleted). Follow-up (owner decision, later effort): unescape case-by-case in the UI where the original characters are wanted (edit-form prefills, copy-to-clipboard links); watch for double-escaping if escaped display strings are ever POSTed back — session saves already send game ids, not titles.
