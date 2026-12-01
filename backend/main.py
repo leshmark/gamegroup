@@ -15,9 +15,13 @@ import logging
 import os
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from database_service import DatabaseService
+from escaping_response import EscapingJSONResponse
 
 # Import routers from the routers package
 from routers import (
@@ -72,11 +76,38 @@ class Application:
         Returns:
             FastAPI: Configured FastAPI application instance
         """
-        app = FastAPI()
+        # Default response class escapes HTML-significant characters in every
+        # JSON string value (see escaping_response.py) — the stored-XSS fix.
+        app = FastAPI(default_response_class=EscapingJSONResponse)
         self._configure_cors(app)
+        self._register_exception_handlers(app)
         self._register_startup_events(app)
         self._include_routers(app)
         return app
+
+    def _register_exception_handlers(self, app: FastAPI):
+        """Route framework-generated error payloads through the escaping class.
+
+        FastAPI's built-in handlers return plain JSONResponse, so without
+        these overrides error details (which can echo user input, e.g. a
+        rejected MIME type or a validation error's "input" field) would skip
+        escaping.
+        """
+
+        @app.exception_handler(StarletteHTTPException)
+        def http_exception_handler(request, exc):
+            return EscapingJSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail},
+                headers=getattr(exc, "headers", None),
+            )
+
+        @app.exception_handler(RequestValidationError)
+        def validation_exception_handler(request, exc):
+            return EscapingJSONResponse(
+                status_code=422,
+                content={"detail": jsonable_encoder(exc.errors())},
+            )
 
     def _configure_cors(self, app: FastAPI):
         """
