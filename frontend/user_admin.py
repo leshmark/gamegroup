@@ -786,12 +786,12 @@ class UserAdmin:
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("POST", f"{BASE_URL}/api/v1/auth/action/request-link", True)
+        req.open("POST", f"{BASE_URL}/api/v1/admin/user/magic-link", True)
         req.set_header("Content-Type", "application/json")
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
-        req.send(json.dumps({"email": email, "one_time_link": False}))
+        req.send(json.dumps({"email": email}))
 
     def show_magic_link(self, magic_link, email):
         """Display the generated magic link to the admin"""

@@ -5,17 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GameGroup</title>
-    <script>
-        // Configuration object for Brython modules
-        window.CONFIG = {
-            BASE_URL: window.location.origin
-        };
-    </script>
+    <script src="config.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/brython@3.14.3/brython.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/brython@3.14.3/brython_stdlib.min.js"></script>
+    <script src="boot.js"></script>
     <link rel="stylesheet" href="main.css">
 </head>
-<body onload="brython()">
+<body>
     <nav class="navbar">
         <div class="nav-container">
             <div class="nav-brand"><a href="/"><img class="nav-logo" id="nav-logo" src="logo.png" alt="GameGroup Logo"></a></div>
