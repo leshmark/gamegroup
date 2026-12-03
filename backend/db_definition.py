@@ -25,14 +25,14 @@ class DatabaseDefinition:
         self.Initialize_users_table()
         self.create_games_table()
         self.create_games_json_table()
-        # Game groups: the seeded Default group's id is needed to seed the
-        # default memberships below.
+        # Game groups: the seeded Default group's external id is needed to seed
+        # the default memberships below.
         self.create_game_groups_table()
         self.Initialize_game_groups_table()
         self.seed_default_group_image()
         self.create_game_group_users_table()
-        default_group_id = self.get_default_game_group_id()
-        self.Initialize_game_group_users_table(default_group_id)
+        default_group_external_id = self.get_default_game_group_external_id()
+        self.Initialize_game_group_users_table(default_group_external_id)
         self.create_game_votes_table()
         self.create_game_night_sessions_table()
         self.create_game_night_comments_table()
@@ -47,8 +47,7 @@ class DatabaseDefinition:
         """Create the auth_links table for storing one-time authentication tokens"""
         create_table_query = """
         CREATE TABLE IF NOT EXISTS auth_links (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             token VARCHAR(255) UNIQUE NOT NULL,
             email VARCHAR(255) NOT NULL,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -80,8 +79,7 @@ class DatabaseDefinition:
         """Create the games table for storing game library information"""
         create_table_query = """
         CREATE TABLE IF NOT EXISTS games (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             title VARCHAR(255) NOT NULL,
             min_players INTEGER NOT NULL,
             max_players INTEGER NOT NULL,
@@ -120,8 +118,7 @@ class DatabaseDefinition:
         """Create the games_json table for storing raw JSON data from BGG"""
         create_table_query = """
         CREATE TABLE IF NOT EXISTS games_json (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             bgg_id INTEGER UNIQUE NOT NULL,
             title VARCHAR(255) NOT NULL,
             json_data TEXT NOT NULL,
@@ -146,8 +143,7 @@ class DatabaseDefinition:
         """Create the users table for storing user information"""
         create_table_query = """
         CREATE TABLE IF NOT EXISTS users (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             username VARCHAR(255) UNIQUE NOT NULL,
             email VARCHAR(255) UNIQUE NOT NULL,
             pin_hash TEXT,
@@ -198,28 +194,28 @@ class DatabaseDefinition:
     def create_game_votes_table(self):
         """Create the game_votes table for storing user votes on games.
 
-        ``game_group_id`` defaults to 1: the seeded Default group is id 1 on a
-        fresh database (SERIAL), so inserts that predate per-group selection
-        land in Default deterministically.
+        ``game_group_external_id`` is a soft link to ``game_groups.external_id``
+        and has no default: the REST layer always resolves the group (omitted
+        external ids fall back to the seeded Default group) before inserting.
         """
         create_table_query = """
         CREATE TABLE IF NOT EXISTS game_votes (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             game_external_id UUID NOT NULL,
             user_email VARCHAR(255) NOT NULL,
             vote INTEGER NOT NULL,
-            game_group_id INTEGER NOT NULL DEFAULT 1,
+            game_group_external_id UUID NOT NULL,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
 
         CREATE INDEX IF NOT EXISTS idx_game_votes_user_email ON game_votes(user_email);
         CREATE INDEX IF NOT EXISTS idx_game_votes_created_at ON game_votes(created_at);
         CREATE INDEX IF NOT EXISTS idx_game_votes_game_external_id ON game_votes(game_external_id);
-        CREATE INDEX IF NOT EXISTS idx_game_votes_game_group_id ON game_votes(game_group_id);
+        CREATE INDEX IF NOT EXISTS idx_game_votes_game_group_external_id
+            ON game_votes(game_group_external_id);
         -- One vote per user per game per group.
         CREATE UNIQUE INDEX IF NOT EXISTS idx_game_votes_group_user_game
-            ON game_votes(game_group_id, user_email, game_external_id);
+            ON game_votes(game_group_external_id, user_email, game_external_id);
         """
 
         conn = self.db_service.get_connection()
@@ -239,14 +235,13 @@ class DatabaseDefinition:
         """Create the game_night_sessions table for recording when games were played"""
         create_table_query = """
         CREATE TABLE IF NOT EXISTS game_night_sessions (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             session_date TIMESTAMPTZ NOT NULL,
             location VARCHAR(500),
             games_played UUID[],
             notes TEXT,
             attendees TEXT[],
-            game_group_id INTEGER NOT NULL DEFAULT 1,
+            game_group_external_id UUID NOT NULL,
             logged_by VARCHAR(255) NOT NULL,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -254,7 +249,8 @@ class DatabaseDefinition:
 
         CREATE INDEX IF NOT EXISTS idx_game_night_sessions_date ON game_night_sessions(session_date);
         CREATE INDEX IF NOT EXISTS idx_game_night_sessions_logged_by ON game_night_sessions(logged_by);
-        CREATE INDEX IF NOT EXISTS idx_game_night_sessions_game_group_id ON game_night_sessions(game_group_id);
+        CREATE INDEX IF NOT EXISTS idx_game_night_sessions_game_group_external_id
+            ON game_night_sessions(game_group_external_id);
         """
 
         conn = self.db_service.get_connection()
@@ -275,18 +271,18 @@ class DatabaseDefinition:
         """Create the game_night_comments table for upcoming session discussion posts"""
         create_table_query = """
         CREATE TABLE IF NOT EXISTS game_night_comments (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             comment_text TEXT NOT NULL,
             author_email VARCHAR(255) NOT NULL,
             display_name VARCHAR(255) NOT NULL,
-            game_group_id INTEGER NOT NULL DEFAULT 1,
+            game_group_external_id UUID NOT NULL,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
 
         CREATE INDEX IF NOT EXISTS idx_game_night_comments_author ON game_night_comments(author_email);
         CREATE INDEX IF NOT EXISTS idx_game_night_comments_created_at ON game_night_comments(created_at);
-        CREATE INDEX IF NOT EXISTS idx_game_night_comments_game_group_id ON game_night_comments(game_group_id);
+        CREATE INDEX IF NOT EXISTS idx_game_night_comments_game_group_external_id
+            ON game_night_comments(game_group_external_id);
         """
 
         conn = self.db_service.get_connection()
@@ -306,9 +302,11 @@ class DatabaseDefinition:
     def create_game_groups_table(self):
         """Create the game_groups table.
 
-        ``game_groups`` is an addressable entity, so it keeps the
-        ``id SERIAL`` + ``external_id`` (uuidv7) pattern used by every other
-        entity table.  There is deliberately no ``is_default`` flag: the Default
+        ``game_groups`` is an addressable entity, so like every other entity
+        table its primary key is the ``external_id`` (uuidv7) — the legacy
+        integer ``id`` was removed (see
+        migrations/2026-12-03-external-ids-only.sql).  There is deliberately
+        no ``is_default`` flag: the Default
         group is just a row seeded by name (see Initialize_game_groups_table),
         and ``UNIQUE(name)`` makes that seed an idempotent upsert.
 
@@ -319,8 +317,7 @@ class DatabaseDefinition:
         """
         create_table_query = """
         CREATE TABLE IF NOT EXISTS game_groups (
-            id SERIAL PRIMARY KEY,
-            external_id UUID NOT NULL UNIQUE DEFAULT uuidv7(),
+            external_id UUID NOT NULL PRIMARY KEY DEFAULT uuidv7(),
             name VARCHAR(255) UNIQUE NOT NULL,
             description TEXT,
             image BYTEA,
@@ -351,8 +348,8 @@ class DatabaseDefinition:
         Mirrors Initialize_users_table(): the group is looked up by its UNIQUE
         ``name``, so re-running initialize() never creates a duplicate.  The
         Default group is the deterministic home for votes, sessions and
-        comments inserted without an explicit group (``game_group_id``
-        defaults to this row's id).
+        comments inserted without an explicit group (the REST layer resolves
+        an omitted group to this row's ``external_id``).
         """
         groups = [
             (
@@ -371,8 +368,8 @@ class DatabaseDefinition:
             f"Initialized {len(successful_ids)} game groups successfully"
         )
 
-    def get_default_game_group_id(self):
-        """Return the internal id of the Default game group.
+    def get_default_game_group_external_id(self):
+        """Return the external (GUID7) id of the Default game group.
 
         Must be called after create_game_groups_table() +
         Initialize_game_groups_table(); Initialize_game_group_users_table()
@@ -382,7 +379,8 @@ class DatabaseDefinition:
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    "SELECT id FROM game_groups WHERE name = %s", ("Default",)
+                    "SELECT external_id FROM game_groups WHERE name = %s",
+                    ("Default",),
                 )
                 row = cursor.fetchone()
                 if not row:
@@ -437,10 +435,11 @@ class DatabaseDefinition:
 
         A membership row has no identity beyond the association, so there is no
         ``id``/``external_id`` surrogate: the composite primary key
-        ``(game_group_id, user_email)`` *is* the identity and the dedup rule.
-        ``game_group_id`` is a soft link to game_groups.id and ``user_email`` a
-        soft link to users.email — no FK constraints anywhere.  Insert-or-delete
-        only, so there is no ``updated_at``.
+        ``(game_group_external_id, user_email)`` *is* the identity and the dedup
+        rule.  ``game_group_external_id`` is a soft link to
+        game_groups.external_id and ``user_email`` a soft link to users.email —
+        no FK constraints anywhere.  Insert-or-delete only, so there is no
+        ``updated_at``.
 
         ``authorizations`` (comma-separated ``is_viewer`` / ``is_contributor`` /
         ``is_admin``) moved here from ``users``: authorizations are scoped per
@@ -448,11 +447,11 @@ class DatabaseDefinition:
         """
         create_table_query = """
         CREATE TABLE IF NOT EXISTS game_group_users (
-            game_group_id INTEGER NOT NULL,
+            game_group_external_id UUID NOT NULL,
             user_email VARCHAR(255) NOT NULL,
             authorizations TEXT,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (game_group_id, user_email)
+            PRIMARY KEY (game_group_external_id, user_email)
         );
 
         CREATE INDEX IF NOT EXISTS idx_game_group_users_user_email
@@ -473,20 +472,21 @@ class DatabaseDefinition:
         finally:
             conn.close()
 
-    def Initialize_game_group_users_table(self, default_group_id: int):
+    def Initialize_game_group_users_table(self, default_group_external_id: str):
         """Seed Default-group memberships (with authorizations) for the default
         users, mirroring Initialize_users_table().
 
-        Rows are looked up by the composite PK ``(game_group_id, user_email)``,
-        so re-running initialize() never creates a duplicate.  Seeding the
-        authorizations here on every startup mirrors what Initialize_users_table
-        used to do with ``users.authorizations``.
+        Rows are looked up by the composite PK
+        ``(game_group_external_id, user_email)``, so re-running initialize()
+        never creates a duplicate.  Seeding the authorizations here on every
+        startup mirrors what Initialize_users_table used to do with
+        ``users.authorizations``.
         """
         memberships = [
             (
                 # is_groups_admin is seeded for this account only; it gates game
                 # group administration (see AuthDependencies.require_groups_admin).
-                {"game_group_id": default_group_id, "user_email": "marklesh@yahoo.com"},
+                {"game_group_external_id": default_group_external_id, "user_email": "marklesh@yahoo.com"},
                 {"authorizations": "is_contributor,is_admin,is_viewer,is_groups_admin"},
             )
         ]

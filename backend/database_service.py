@@ -379,8 +379,8 @@ class DatabaseService:
         Returns:
             Tuple of (successful_ids, errors) where:
                 - successful_ids: List of external IDs (GUID7 UUIDs) for the rows that were
-                  upserted.  Tables without an ``external_id`` column fall back to the
-                  internal SERIAL id.
+                  upserted.  Junction tables (no ``external_id`` column) return the value
+                  of their first key field instead.
                 - errors: List of dicts with error details {'key_fields': {...}, 'update_fields': {...}, 'error': '...', 'id': ...}
 
         Example:
@@ -402,13 +402,11 @@ class DatabaseService:
         errors = []
 
         col_types = self._get_table_columns(table_name)
-        # Junction tables (games_users, game_group_users) have no surrogate id at
-        # all: their composite primary key *is* the identity.  Such tables are
-        # located, updated and inserted by their key fields instead of by an id.
-        has_id = "id" in col_types
-        # The identifier surfaced to callers: the GUID7 external id when the table
-        # has one, otherwise the legacy internal SERIAL id.
-        id_col = "external_id" if "external_id" in col_types else "id"
+        # Entity tables are addressed by their GUID7 external_id primary key.
+        # Junction tables (games_users, game_group_users) have no surrogate key
+        # at all: their composite primary key *is* the identity, so they are
+        # located, updated and inserted by their key fields.
+        has_external_id = "external_id" in col_types
         conn = self.get_connection()
 
         for record_tuple in records:
@@ -452,8 +450,6 @@ class DatabaseService:
                     continue
 
                 with conn.cursor() as cursor:
-                    record_id = None
-
                     # Validate all column names before touching the database
                     self._require_known_columns(
                         list(key_fields) + list(update_fields), col_types, table_name
@@ -461,8 +457,8 @@ class DatabaseService:
 
                     # If key_fields provided, try to find existing record
                     if key_fields:
-                        if has_id:
-                            select_cols = f"id, {id_col}"
+                        if has_external_id:
+                            select_cols = "external_id"
                         else:
                             select_cols = ", ".join(key_fields)
                         select_query = f"SELECT {select_cols} FROM {table_name} WHERE {self._build_where_clause(key_fields, col_types, table_name)}"
@@ -471,14 +467,15 @@ class DatabaseService:
                         result = cursor.fetchone()
 
                         if result:
-                            # Record exists, UPDATE it (addressed by internal PK,
-                            # or by the key fields themselves on a junction table)
-                            if has_id:
-                                record_id = result[0]
-                                record_ext_id = result[1]
-                                match_sql = f"WHERE id = {record_id}"
+                            # Record exists, UPDATE it (addressed by the
+                            # external_id PK, or by the key fields themselves on
+                            # a junction table)
+                            record_ext_id = result[0]
+                            if has_external_id:
+                                match_sql = (
+                                    f"WHERE external_id = {self._sql_value_expr('external_id', record_ext_id, col_types)}"
+                                )
                             else:
-                                record_ext_id = result[0]
                                 match_sql = (
                                     f"WHERE {self._build_where_clause(key_fields, col_types, table_name)}"
                                 )
@@ -518,8 +515,8 @@ class DatabaseService:
                                 self._sql_value_expr(key, v, col_types)
                                 for key, v in combined_fields.items()
                             )
-                            if has_id:
-                                returning = f"RETURNING id, {id_col}"
+                            if has_external_id:
+                                returning = "RETURNING external_id"
                             else:
                                 # Junction table: surface the first key field value
                                 returning = f"RETURNING {next(iter(key_fields))}"
@@ -535,19 +532,19 @@ class DatabaseService:
                             )
                     else:
                         # No key_fields, just INSERT with update_fields
+                        if not has_external_id:
+                            raise ValueError(
+                                f"Table {table_name} has no external_id column; "
+                                "supply key_fields to identify the inserted row"
+                            )
                         col_names = ", ".join(update_fields.keys())
                         values_sql = ", ".join(
                             self._sql_value_expr(key, v, col_types)
                             for key, v in update_fields.items()
                         )
-                        if has_id:
-                            insert_query = f"INSERT INTO {table_name} ({col_names}) VALUES ({values_sql}) RETURNING id, {id_col}"
-                            cursor.execute(insert_query)
-                            record_id, record_ext_id = cursor.fetchone()
-                        else:
-                            insert_query = f"INSERT INTO {table_name} ({col_names}) VALUES ({values_sql}) RETURNING {next(iter(update_fields))}"
-                            cursor.execute(insert_query)
-                            record_ext_id = cursor.fetchone()[0]
+                        insert_query = f"INSERT INTO {table_name} ({col_names}) VALUES ({values_sql}) RETURNING external_id"
+                        cursor.execute(insert_query)
+                        record_ext_id = cursor.fetchone()[0]
                         conn.commit()
                         successful_ids.append(record_ext_id)
                         self.logger.info(
@@ -594,13 +591,13 @@ class DatabaseService:
             table_name: Name of the table to delete from
             records: List of record identifiers, where each can be:
                 - str: The external (GUID7 UUID) ID of the record to delete
-                - int: The internal SERIAL ID of the record to delete
                 - dict: Key-value pairs to identify the record (e.g., {'email': 'user@example.com'})
 
         Returns:
             Tuple of (successful_ids, errors) where:
                 - successful_ids: List of external IDs that were successfully deleted
-                  (falls back to the internal ID for tables without an external_id column)
+                  (junction tables without an external_id column return the value of
+                  their first key field instead)
                 - errors: List of dicts with error details {'identifier': ..., 'error': '...', 'id': ...}
 
         Example:
@@ -622,22 +619,19 @@ class DatabaseService:
         errors = []
 
         col_types = self._get_table_columns(table_name)
-        # Junction tables have no surrogate id; they can only be addressed by a
+        # Entity tables are addressed by their GUID7 external_id primary key;
+        # junction tables have no surrogate key and can only be addressed by a
         # dict of their key fields.
-        has_id = "id" in col_types
-        # The identifier surfaced to callers: the GUID7 external id when the table
-        # has one, otherwise the legacy internal SERIAL id.
-        id_col = "external_id" if "external_id" in col_types else "id"
+        has_external_id = "external_id" in col_types
 
         conn = self.get_connection()
 
         for identifier in records:
-            record_id = None
             try:
                 with conn.cursor() as cursor:
                     # Handle external (UUID string) ID
                     if isinstance(identifier, str):
-                        if id_col != "external_id":
+                        if not has_external_id:
                             errors.append(
                                 {
                                     "identifier": identifier,
@@ -648,7 +642,7 @@ class DatabaseService:
                             continue
 
                         select_query = (
-                            f"SELECT id, external_id FROM {table_name} "
+                            f"SELECT external_id FROM {table_name} "
                             f"WHERE external_id = {self._sql_value_expr('external_id', identifier, col_types)}"
                         )
                         cursor.execute(select_query)
@@ -665,10 +659,11 @@ class DatabaseService:
                             conn.rollback()
                             continue
 
-                        record_id, record_ext_id = result
+                        record_ext_id = result[0]
 
                         delete_query = (
-                            f"DELETE FROM {table_name} WHERE id = {record_id}"
+                            f"DELETE FROM {table_name} "
+                            f"WHERE external_id = {self._sql_value_expr('external_id', record_ext_id, col_types)}"
                         )
                         cursor.execute(delete_query)
 
@@ -689,61 +684,6 @@ class DatabaseService:
                             f"Deleted record from {table_name} with external ID {record_ext_id}"
                         )
 
-                    # Handle internal integer ID directly
-                    elif isinstance(identifier, int):
-                        if not has_id:
-                            errors.append(
-                                {
-                                    "identifier": identifier,
-                                    "error": f"Table {table_name} has no id column; delete by key fields instead",
-                                    "id": None,
-                                }
-                            )
-                            continue
-
-                        record_id = identifier
-
-                        select_query = (
-                            f"SELECT {id_col} FROM {table_name} WHERE id = {record_id}"
-                        )
-                        cursor.execute(select_query)
-                        result = cursor.fetchone()
-
-                        if not result:
-                            errors.append(
-                                {
-                                    "identifier": identifier,
-                                    "error": f"No record found with id {record_id}",
-                                    "id": record_id,
-                                }
-                            )
-                            conn.rollback()
-                            continue
-
-                        record_ext_id = result[0]
-
-                        delete_query = (
-                            f"DELETE FROM {table_name} WHERE id = {record_id}"
-                        )
-                        cursor.execute(delete_query)
-
-                        if cursor.rowcount == 0:
-                            errors.append(
-                                {
-                                    "identifier": identifier,
-                                    "error": f"No record found with id {record_id}",
-                                    "id": record_ext_id,
-                                }
-                            )
-                            conn.rollback()
-                            continue
-
-                        conn.commit()
-                        successful_ids.append(record_ext_id)
-                        self.logger.info(
-                            f"Deleted record from {table_name} with ID {record_id}"
-                        )
-
                     # Handle dictionary of key fields
                     elif isinstance(identifier, dict):
                         if not identifier:
@@ -756,10 +696,10 @@ class DatabaseService:
                             )
                             continue
 
-                        # First, find the record ID (junction tables: locate by the
-                        # key fields themselves, there is no id to fetch)
-                        if has_id:
-                            select_cols = f"id, {id_col}"
+                        # First, find the record (junction tables: locate by the
+                        # key fields themselves, there is no surrogate key)
+                        if has_external_id:
+                            select_cols = "external_id"
                         else:
                             select_cols = ", ".join(identifier)
                         select_query = f"SELECT {select_cols} FROM {table_name} WHERE {self._build_where_clause(identifier, col_types, table_name)}"
@@ -778,9 +718,12 @@ class DatabaseService:
                             conn.rollback()
                             continue
 
-                        if has_id:
-                            record_id, record_ext_id = result
-                            delete_sql = f"DELETE FROM {table_name} WHERE id = {record_id}"
+                        if has_external_id:
+                            record_ext_id = result[0]
+                            delete_sql = (
+                                f"DELETE FROM {table_name} "
+                                f"WHERE external_id = {self._sql_value_expr('external_id', record_ext_id, col_types)}"
+                            )
                         else:
                             record_ext_id = result[0]
                             delete_sql = f"DELETE FROM {table_name} WHERE {self._build_where_clause(identifier, col_types, table_name)}"
@@ -809,7 +752,7 @@ class DatabaseService:
                         errors.append(
                             {
                                 "identifier": identifier,
-                                "error": f"Invalid identifier type: {type(identifier).__name__}. Must be str (external id), int or dict",
+                                "error": f"Invalid identifier type: {type(identifier).__name__}. Must be str (external id) or dict",
                                 "id": None,
                             }
                         )
@@ -820,7 +763,7 @@ class DatabaseService:
                 error_detail = {
                     "identifier": identifier,
                     "error": str(e),
-                    "id": record_id if record_id else None,
+                    "id": None,
                 }
                 errors.append(error_detail)
                 self.logger.exception(
