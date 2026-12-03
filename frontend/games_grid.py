@@ -256,7 +256,7 @@ class GamesGrid(VoteMixin):
         for i, sort in enumerate(self.sort_list):
             direction_icon = "▼" if sort["order"] == "DESC" else "▲"
             options_html = ""
-            for field, label, _, _ in SORT_OPTIONS:
+            for field, label, _ in SORT_OPTIONS:
                 selected = " selected" if sort["field"] == field else ""
                 options_html += f'<option value="{field}"{selected}>{label}</option>'
             remove_btn = ""
