@@ -106,7 +106,6 @@ class VerifyLinkHandler:
                 response = json.loads(req.text)
                 jwt_token = response['jwt']
                 storage['auth_token'] = jwt_token
-                storage['user_email'] = response['user_email']
                 # Set a semaphore to detect if the originating window is still open for receiving the auth verification response.
                 storage['link_verification_semaphore'] = 'true'
                 self._set_step('success', '\u2713', f"Authenticated as {response['user_email']}")

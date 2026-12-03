@@ -9,17 +9,17 @@ from game_card import GameCard
 from vote_mixin import VoteMixin
 
 SORT_OPTIONS = [
-    ("title", "Title", "ASC", None),
-    ("created_at", "Date Added", "DESC", None),
-    ("owner", "Owner", "ASC", None),
-    ("min_players", "Min Players", "ASC", None),
-    ("max_players", "Max Players", "DESC", None),
-    ("bgg_rating", "BGG Rating", "DESC", None)
+    ("title", "Title", "ASC"),
+    ("created_at", "Date Added", "DESC"),
+    ("owner", "Owner", "ASC"),
+    ("min_players", "Min Players", "ASC"),
+    ("max_players", "Max Players", "DESC"),
+    ("bgg_rating", "BGG Rating", "DESC")
 ]
 
 SORT_OPTIONS_MAP = {
-    field: {"label": label, "default_order": default_order, "filter": filt}
-    for field, label, default_order, filt in SORT_OPTIONS
+    field: {"label": label, "default_order": default_order}
+    for field, label, default_order in SORT_OPTIONS
 }
 
 
@@ -173,9 +173,6 @@ class GamesGrid(VoteMixin):
             sort_by = ",".join(s["field"] for s in self.sort_list)
             sort_order = ",".join(s["order"] for s in self.sort_list)
             url += f"&sort_by={sort_by}&sort_order={sort_order}"
-        computed_filter = self._compute_filter()
-        if computed_filter:
-            url += f"&filter_criteria={urllib.parse.quote(computed_filter)}"
         if self.search_query:
             url += f"&search={urllib.parse.quote(self.search_query)}"
         # Scope the library to the nav-selected game group (owners who are
@@ -282,18 +279,6 @@ class GamesGrid(VoteMixin):
             btn.bind("click", self.handle_direction_toggle)
         for btn in document.select(".sort-remove-btn"):
             btn.bind("click", self.handle_remove_sort)
-
-    def _compute_filter(self):
-        """Build filter conditions for active sort fields as a JSON string."""
-        filters = []
-        seen = set()
-        for sort in self.sort_list:
-            field = sort["field"]
-            info = SORT_OPTIONS_MAP.get(field)
-            if info and info["filter"] and field not in seen:
-                filters.append(info["filter"].copy())
-                seen.add(field)
-        return json.dumps(filters) if filters else None
 
     def add_sort_row(self, event):
         """Append a new default sort row"""

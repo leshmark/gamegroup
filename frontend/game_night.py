@@ -36,8 +36,6 @@ class GameNight(VoteMixin):
         self._current_page = 1
         self._all_games = []  # populated when section is shown
         self._group_members = []  # populated when section is shown (attendee picker)
-        self._pending_game_id = None  # game highlighted in the <select>
-        self._pending_game_title = None
 
     def _next_tuesday_6pm(self):
         """Return the next Tuesday at 18:00 as a datetime string for an input[type=datetime-local].
@@ -413,8 +411,6 @@ class GameNight(VoteMixin):
             console.log(f"[GameNight] wrote pending-game-id={game_id_str}")
         else:
             console.log("[GameNight] pending-game-id input NOT FOUND in DOM")
-        self._pending_game_id = game_id
-        self._pending_game_title = game_title
         if search_input and game_title:
             search_input[0].value = game_title
 
@@ -443,8 +439,6 @@ class GameNight(VoteMixin):
             return
         self._add_selected_game(game_id, game_title)
         pending_input[0].value = ""
-        self._pending_game_id = None
-        self._pending_game_title = None
         search_input = document.get(selector="#games-played-search")
         if search_input:
             search_input[0].value = ""

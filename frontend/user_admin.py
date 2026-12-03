@@ -11,8 +11,6 @@ class UserAdmin:
 
     def __init__(self):
         """Initialize UserAdmin"""
-        self.add_user_form_visible = False
-        self.update_auth_form_visible = False
         # Game group selection: the users list and vote history are scoped to
         # the group whose GUID7 external id is held here.
         self.game_groups = []
@@ -102,7 +100,6 @@ class UserAdmin:
         """
 
         form_container.innerHTML = form_html
-        self.add_user_form_visible = True
 
         # Hide the Add User button
         add_user_btn = document["add-user-btn"]
@@ -123,7 +120,6 @@ class UserAdmin:
         form_container = document["add-user-form-container"]
         if form_container:
             form_container.innerHTML = ""
-            self.add_user_form_visible = False
 
         # Show the Add User button
         add_user_btn = document["add-user-btn"]
@@ -218,7 +214,6 @@ class UserAdmin:
         """
 
         form_container.innerHTML = form_html
-        self.update_auth_form_visible = True
 
         # Hide the Update Authorizations button
         update_auth_btn = document["update-auth-btn"]
@@ -239,7 +234,6 @@ class UserAdmin:
         form_container = document["add-user-form-container"]
         if form_container:
             form_container.innerHTML = ""
-            self.update_auth_form_visible = False
 
         # Show the Update Authorizations button
         update_auth_btn = document["update-auth-btn"]

@@ -48,8 +48,6 @@ class Auth:
         if req.status == 200:
             message_div.text = "Check your email! We've sent you a login link."
             message_div.className = "message success"
-            # Store email for profile display
-            storage["user_email"]=email
             email_input.value = ""
         else:
             try:
