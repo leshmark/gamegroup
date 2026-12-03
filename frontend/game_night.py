@@ -640,7 +640,7 @@ class GameNight(VoteMixin):
                         </div>
                         <div class="game-night-session-games"><strong>Games:</strong> {games_html}</div>
                         {f'<div class="game-night-session-attendees"><strong>Attendees:</strong> {attendees_html}</div>' if attendees_html else ""}
-                        {f'<div class="game-night-session-notes"><strong>Notes:</strong> {notes}</div>' if notes else ""}
+                        {f'<div class="game-night-session-notes"><strong>Notes:</strong><br>{notes}</div>' if notes else ""}
                     </div>
                     """
                 container[0].innerHTML = html
