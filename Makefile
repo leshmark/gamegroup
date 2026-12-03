@@ -85,8 +85,8 @@ ps: ## List running containers
 db-backup: ## Backup the database to backups/backup-<ENVIRONMENT>-<date>.tar.gz
 	@echo "Creating database backup..."
 	@mkdir -p $(BACKUP_DIR)
-	$(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} exec -T postgres pg_dump -U $${DB_USER:-postgres} -F t $${DB_NAME:-gamegroup} > $(BACKUP_FILE).tar
-	gzip -f $(BACKUP_FILE).tar
+	$(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} exec -T postgres pg_dump -U $${DB_USER:-postgres} -F t $${DB_NAME:-gamegroup} > $(BACKUP_FILE:.tar.gz=.tar)
+	gzip -f $(BACKUP_FILE:.tar.gz=.tar)
 	@echo "Database backup saved to ./$(BACKUP_FILE)"
 
 db-restore: ## Restore the database from a backup (LAST_BACKUP=<file>, default: newest for ENVIRONMENT)
