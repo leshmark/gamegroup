@@ -106,7 +106,7 @@ class GameRouter:
         ):
             """Get vote information for a game by external GUID7 id (viewer access required). Returns all votes and aggregate data.
             Optionally scope to a game group via its external GUID7 id (?game_group_id=...)."""
-            group_id = self._resolve_group_internal_id(game_group_id)
+            group_id = self._resolve_group_external_id(game_group_id)
             return self._get_game_votes(game_id, current_user, game_group_id=group_id)
 
         @router.post("/{game_id}/vote")
@@ -116,7 +116,7 @@ class GameRouter:
             current_user: dict = Depends(require_viewer),
         ):
             """Record or remove a vote for a game (viewer access required). True = add vote, False = remove vote."""
-            group_id = self._resolve_group_internal_id(vote_request.game_group_id)
+            group_id = self._resolve_group_external_id(vote_request.game_group_id)
             return self._vote_on_game(game_id, vote_request, current_user, game_group_id=group_id)
 
         return router
@@ -129,11 +129,11 @@ class GameRouter:
                 # Narrow the library to games whose owner is a member of the
                 # selected group (owner is resolved by the games_with_users
                 # view from the games_users junction table).
-                group_internal_id = self._resolve_group_internal_id(game_group_id)
+                group_external_id = self._resolve_group_external_id(game_group_id)
                 members = self.db_service.read_table(
                     table_name="game_group_users",
                     filter_criteria=[
-                        {"col": "game_group_id", "op": "=", "val": group_internal_id}
+                        {"col": "game_group_external_id", "op": "=", "val": group_external_id}
                     ],
                     columns=["user_email"],
                 )
@@ -166,7 +166,7 @@ class GameRouter:
             )
             return {"games": games, "total": total_count, "limit": limit, "offset": offset}
         except HTTPException:
-            # e.g. 404 from _resolve_group_internal_id — don't rewrap as 500
+            # e.g. 404 from _resolve_group_external_id — don't rewrap as 500
             raise
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -346,7 +346,7 @@ class GameRouter:
             games = self.db_service.read_table(
                 table_name="games_with_users",
                 columns=None,
-                sort_by="id",
+                sort_by="external_id",
                 sort_order="ASC",
                 limit=None,
                 offset=None,
@@ -384,11 +384,11 @@ class GameRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete game: {str(e)}")
 
-    def _resolve_group_internal_id(self, game_group_external_id: str = None) -> int:
-        """Resolve an external (GUID7) game group id to its internal integer id.
+    def _resolve_group_external_id(self, game_group_external_id: str = None) -> str:
+        """Validate an external (GUID7) game group id and confirm the group exists.
 
-        When omitted, falls back to the seeded Default group, matching the
-        ``game_group_id DEFAULT 1`` on game_votes."""
+        When omitted, falls back to the seeded Default group; the resolved
+        external id is what every group-scoped table stores."""
         if game_group_external_id:
             try:
                 uuid.UUID(str(game_group_external_id))
@@ -402,7 +402,7 @@ class GameRouter:
                 filter_criteria=[
                     {"col": "external_id", "op": "=", "val": game_group_external_id}
                 ],
-                columns=["id"],
+                columns=["external_id"],
                 limit=1,
             )
             if not rows:
@@ -410,19 +410,19 @@ class GameRouter:
                     status_code=404,
                     detail=f"Game group '{game_group_external_id}' not found",
                 )
-            return rows[0]["id"]
+            return rows[0]["external_id"]
 
         rows = self.db_service.read_table(
             table_name="game_groups",
             filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
-            columns=["id"],
+            columns=["external_id"],
             limit=1,
         )
         if not rows:
             raise HTTPException(status_code=500, detail="Default game group is missing")
-        return rows[0]["id"]
+        return rows[0]["external_id"]
 
-    def _get_game_votes(self, game_id: str, current_user: dict, game_group_id: int):
+    def _get_game_votes(self, game_id: str, current_user: dict, game_group_id: str):
         try:
             return self.vote_service.get_game_votes(
                 game_id, current_user["email"], game_group_id=game_group_id
@@ -433,7 +433,7 @@ class GameRouter:
             logger.error(f"Error retrieving votes: {str(e)}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"Failed to retrieve votes: {str(e)}")
 
-    def _vote_on_game(self, game_id: str, vote_request: VoteRequest, current_user: dict, game_group_id: int):
+    def _vote_on_game(self, game_id: str, vote_request: VoteRequest, current_user: dict, game_group_id: str):
         try:
             return self.vote_service.vote_on_game(
                 game_id, current_user["email"], vote_request.vote, game_group_id=game_group_id

@@ -89,15 +89,15 @@ class AuthRouter:
                 filter_criteria=[
                     {"col": "user_email", "op": "=", "val": current_user["email"]}
                 ],
-                columns=["game_group_id"],
+                columns=["game_group_external_id"],
             )
             if not memberships:
                 return {"game_groups": []}
 
-            group_ids = [m["game_group_id"] for m in memberships]
+            group_ids = [m["game_group_external_id"] for m in memberships]
             groups = self.db_service.read_table(
                 table_name="game_groups",
-                filter_criteria=[{"col": "id", "op": "IN", "val": group_ids}],
+                filter_criteria=[{"col": "external_id", "op": "IN", "val": group_ids}],
                 columns=[
                     "external_id",
                     "name",

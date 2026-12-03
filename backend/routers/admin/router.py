@@ -183,10 +183,10 @@ class AdminRouter:
     def _get_vote_history(self, current_user: dict, game_group_id: str = None):
         try:
             # The client addresses groups by GUID7; the soft-link column holds
-            # the internal id.
-            group_internal_id = None
+            # the same external id.
+            group_external_id = None
             if game_group_id:
-                group_internal_id = self._resolve_game_group(game_group_id)["id"]
+                group_external_id = self._resolve_game_group(game_group_id)["external_id"]
 
             conn = self.db_service.get_connection()
             try:
@@ -207,7 +207,7 @@ class AdminRouter:
                                 COUNT(*) AS vote_count
                             FROM game_votes
                             WHERE created_at >= date_trunc('week', CURRENT_DATE) - INTERVAL '11 weeks'
-                              AND (%s::INTEGER IS NULL OR game_group_id = %s)
+                              AND (%s::UUID IS NULL OR game_group_external_id = %s)
                             GROUP BY game_external_id, date_trunc('week', created_at)::date
                         )
                         SELECT
@@ -228,7 +228,7 @@ class AdminRouter:
                         GROUP BY game.external_id, game.title
                         ORDER BY LOWER(game.title), game.external_id
                         """,
-                        (group_internal_id, group_internal_id),
+                        (group_external_id, group_external_id),
                     )
                     rows = cursor.fetchall()
             finally:
@@ -314,7 +314,7 @@ class AdminRouter:
                 default_group = self.db_service.read_table(
                     table_name="game_groups",
                     filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
-                    columns=["id", "external_id", "name"],
+                    columns=["external_id", "name"],
                 )
                 if not default_group:
                     raise HTTPException(
@@ -324,7 +324,7 @@ class AdminRouter:
 
             membership_record = (
                 {
-                    "game_group_id": target_group["id"],
+                    "game_group_external_id": target_group["external_id"],
                     "user_email": user.email,
                 },
                 {"authorizations": authorizations_str},
@@ -418,7 +418,7 @@ class AdminRouter:
             filter_criteria=[
                 {"col": "external_id", "op": "=", "val": group_external_id}
             ],
-            columns=["id", "external_id", "name"],
+            columns=["external_id", "name"],
         )
         if not rows:
             raise HTTPException(
@@ -431,7 +431,6 @@ class AdminRouter:
             groups = self.db_service.read_table(
                 table_name="game_groups",
                 columns=[
-                    "id",
                     "external_id",
                     "name",
                     "description",
@@ -444,14 +443,13 @@ class AdminRouter:
                 group["member_count"] = self.db_service.read_table(
                     table_name="game_group_users",
                     filter_criteria=[
-                        {"col": "game_group_id", "op": "=", "val": group["id"]}
+                        {"col": "game_group_external_id", "op": "=", "val": group["external_id"]}
                     ],
                     count_only=True,
                 )
                 # Presence flag only — the bytes themselves are served by the
                 # dedicated image endpoint, never shipped in list payloads.
                 group["has_image"] = bool(group.pop("image_content_type", None))
-                group.pop("id", None)
             return {"game_groups": groups, "count": len(groups)}
         except Exception as e:
             raise HTTPException(
@@ -565,9 +563,9 @@ class AdminRouter:
                         SET image = %s,
                             image_content_type = %s,
                             updated_at = CURRENT_TIMESTAMP
-                        WHERE id = %s
+                        WHERE external_id = %s
                         """,
-                        (psycopg2.Binary(data), content_type, group["id"]),
+                        (psycopg2.Binary(data), content_type, group["external_id"]),
                     )
                 conn.commit()
             finally:
@@ -605,7 +603,7 @@ class AdminRouter:
                 activity_count += self.db_service.read_table(
                     table_name=table,
                     filter_criteria=[
-                        {"col": "game_group_id", "op": "=", "val": group["id"]}
+                        {"col": "game_group_external_id", "op": "=", "val": group["external_id"]}
                     ],
                     count_only=True,
                 )
@@ -618,10 +616,10 @@ class AdminRouter:
                     ),
                 )
 
-            # Membership rows are soft-linked by internal id; clear them first
+            # Membership rows are soft-linked; clear them first
             # (a group with no members is not an error).
             self.db_service.delete_records(
-                "game_group_users", [{"game_group_id": group["id"]}]
+                "game_group_users", [{"game_group_external_id": group["external_id"]}]
             )
 
             successful_ids, errors = self.db_service.delete_records(
@@ -649,7 +647,7 @@ class AdminRouter:
             memberships = self.db_service.read_table(
                 table_name="game_group_users",
                 filter_criteria=[
-                    {"col": "game_group_id", "op": "=", "val": group["id"]}
+                    {"col": "game_group_external_id", "op": "=", "val": group["external_id"]}
                 ],
                 columns=["user_email", "authorizations"],
             )
@@ -706,7 +704,7 @@ class AdminRouter:
             existing = self.db_service.read_table(
                 table_name="game_group_users",
                 filter_criteria=[
-                    {"col": "game_group_id", "op": "=", "val": group["id"]},
+                    {"col": "game_group_external_id", "op": "=", "val": group["external_id"]},
                     {"col": "user_email", "op": "=", "val": member.email},
                 ],
                 columns=["user_email"],
@@ -719,7 +717,7 @@ class AdminRouter:
                 }
 
             record = (
-                {"game_group_id": group["id"], "user_email": member.email},
+                {"game_group_external_id": group["external_id"], "user_email": member.email},
                 {"authorizations": ""},
             )
             _, errors = self.db_service.upsert_records("game_group_users", [record])
@@ -745,7 +743,7 @@ class AdminRouter:
             group = self._resolve_game_group(group_id)
             successful_ids, errors = self.db_service.delete_records(
                 "game_group_users",
-                [{"game_group_id": group["id"], "user_email": user_email}],
+                [{"game_group_external_id": group["external_id"], "user_email": user_email}],
             )
             if errors:
                 error_detail = errors[0]["error"]
