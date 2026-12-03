@@ -9,7 +9,6 @@ from typing import Optional, Dict, Any, List
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
-import html
 import logging
 
 
@@ -64,23 +63,6 @@ class BGGScraper:
         except Exception:
             return False
         return netloc == "boardgamegeek.com" or netloc.endswith(".boardgamegeek.com")
-
-    def validate_bgg_url(self, url: str) -> bool:
-        """
-        Validate that the URL is from boardgamegeek.com.
-
-        Args:
-            url: The URL to validate
-
-        Returns:
-            True if valid BGG URL, False otherwise
-        """
-        return True
-        try:
-            parsed = urlparse(url)
-            return "boardgamegeek.com" in parsed.netloc
-        except Exception:
-            return False
 
     def extract_bgg_id_from_url(self, url: str) -> Optional[int]:
         """
@@ -235,41 +217,6 @@ class BGGScraper:
                 self.logger.warning(f"Request failed (attempt {attempt + 1}/{max_retries}), retrying in {wait}s: {e}")
                 time.sleep(wait)
 
-    def _parse_image_url(self, html_content: str) -> Optional[str]:
-        """
-        Parse the HTML content to extract the game cover image URL.
-
-        Replicates: grep preload | grep itemrep | sed -e s/'.*href="'// | sed -e 's/".*$//'
-
-        Args:
-            html_content: The HTML content to parse
-
-        Returns:
-            The image src URL if found, None otherwise
-        """
-        # Look for lines containing both "preload" and "itemrep"
-        # This replicates: grep preload | grep itemrep
-        self.logger.debug("Searching for lines containing 'preload' and 'itemrep'")
-
-        for line in html_content.split("\n"):
-            if "preload" in line and "itemrep" in line:
-                self.logger.debug(f"Found matching line: {line[:200]}...")
-
-                # Extract href attribute value
-                # This replicates: sed -e s/'.*href="'// | sed -e 's/".*$//'
-                href_pattern = r'href\s*=\s*"([^"]+)"'
-                match = re.search(href_pattern, line, re.IGNORECASE)
-
-                if match:
-                    image_url = html.unescape(match.group(1))
-                    self.logger.info(
-                        f"Successfully extracted href URL: {image_url}"
-                    )
-                    return image_url
-
-        self.logger.warning("No image found in HTML content")
-        return None
-
     def _parse_game_data(self, html_content: str) -> Optional[Dict[str, Any]]:
         """
         Parse the HTML content to extract the GEEK.geekitemPreload JSON data.
@@ -302,29 +249,6 @@ class BGGScraper:
 
         self.logger.warning("No GEEK.geekitemPreload data found in HTML content")
         return None
-
-    def get_game_image_url(self, url: str) -> Optional[str]:
-        """
-        Fetch a BoardGameGeek page and extract the game cover image URL.
-
-        Args:
-            url: The BoardGameGeek game URL
-
-        Returns:
-            The image src URL if found, None otherwise
-
-        Raises:
-            ValueError: If the URL is not a valid BGG URL
-            requests.RequestException: If the request fails
-        """
-        self.logger.info(f"Starting image extraction for URL: {url}")
-
-        try:
-            html_content = self._fetch_web_page(url)
-            return self._parse_image_url(html_content)
-        except requests.RequestsError as e:
-            self.logger.error(f"Failed to fetch BGG page {url}: {str(e)}")
-            raise requests.RequestsError(f"Failed to fetch BGG page: {str(e)}")
 
     def get_game_data(self, url: str) -> Optional[Dict[str, Any]]:
         try:

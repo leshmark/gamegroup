@@ -149,7 +149,6 @@ class GameCard:
             </button>
             '''
 
-        card_html = """blah"""
         # Build the complete card HTML with flip structure
         card_html = f"""
         <div class="game-card-container">

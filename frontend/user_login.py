@@ -55,7 +55,6 @@ class UserLogin:
         # Clear any existing auth flows in progress to prevent confusion
         storage.pop("link_verification_semaphore", None)
         storage.pop("auth_token", None)
-        storage.pop("user_email", None)
         # Submit the login request
         self.auth.submit_login_request(email, email_input, message_div, submit_btn)
 
@@ -84,7 +83,6 @@ class UserLogin:
         # Clear any existing auth flows in progress to prevent confusion
         storage.pop("link_verification_semaphore", None)
         storage.pop("auth_token", None)
-        storage.pop("user_email", None)
         self.auth.submit_pin_login_request(email, pin, email_input, pin_input, message_div, submit_btn)
 
     def _show_magic_link_tab(self, event):
@@ -111,7 +109,6 @@ class UserLogin:
 
         # Clear local storage
         storage.pop("auth_token", None)
-        storage.pop("user_email", None)
 
         # Clear current user info
         self.current_user.current_user_info = {}

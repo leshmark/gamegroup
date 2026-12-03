@@ -42,7 +42,6 @@ class CurrentUser:
             else:
                 print("Failed to fetch user info")
                 storage.pop("auth_token", None)
-                storage.pop("user_email", None)
                 self.current_user_info = {}
                 self.logged_in = False
                 if self.on_ready:

@@ -17,7 +17,7 @@ class VoteService:
         return datetime.now(timezone.utc) - timedelta(days=VOTE_WINDOW_DAYS)
 
     def vote_on_game(
-        self, game_id: str, user_email: str, vote: bool, game_group_id: int = None
+        self, game_id: str, user_email: str, vote: bool, game_group_id: int
     ) -> Dict[str, Any]:
         """
         Record or remove a vote for a game.
@@ -30,9 +30,9 @@ class VoteService:
             game_id: The external (GUID7 UUID) id of the game to vote on
             user_email: The email of the user voting
             vote: True to add vote, False to remove vote
-            game_group_id: Internal game group id the vote belongs to (resolved
-                from the request's external id; None keeps the legacy behaviour
-                of matching any group)
+            game_group_id: Internal game group id the vote belongs to (the
+                router always resolves it — omitted external ids fall back to
+                the Default group)
 
         Returns:
             Dictionary with vote result information
@@ -53,26 +53,24 @@ class VoteService:
         else:
             return self._remove_vote(game_id, user_email, game_group_id)
 
-    def _add_vote(self, game_id: str, user_email: str, game_group_id: int = None) -> Dict[str, Any]:
+    def _add_vote(self, game_id: str, user_email: str, game_group_id: int) -> Dict[str, Any]:
         """Record a vote, rejecting duplicates within the 2-week window.
 
         ``game_votes`` now carries a UNIQUE(game_group_id, user_email,
         game_external_id) constraint (ERD note 4), so a user has at most one
         vote row per game.  A re-vote after the previous one aged out therefore
         *refreshes* the existing row (bumping created_at) instead of inserting a
-        second one — upsert_records keys on (user_email, game_external_id) and
-        updates in place when a row already exists.
+        second one — upsert_records keys on
+        (game_group_id, user_email, game_external_id) and updates in place when
+        a row already exists.
         """
         cutoff = self._cutoff_time()
         active_filter = [
             {"col": "game_external_id", "op": "=", "val": game_id},
             {"col": "user_email", "op": "=", "val": user_email},
+            {"col": "game_group_id", "op": "=", "val": game_group_id},
             {"col": "created_at", "op": ">", "val": cutoff},
         ]
-        if game_group_id is not None:
-            active_filter.append(
-                {"col": "game_group_id", "op": "=", "val": game_group_id}
-            )
         active = self.db_service.read_table(
             "game_votes",
             filter_criteria=active_filter,
@@ -81,12 +79,14 @@ class VoteService:
         if active:
             raise ValueError("You have already voted for this game in the last 2 weeks")
 
-        key_fields = {"game_external_id": game_id, "user_email": user_email}
-        if game_group_id is not None:
-            # Match the UNIQUE(game_group_id, user_email, game_external_id)
-            # index so a re-vote refreshes this group's row (and an insert into
-            # a new group gets its own row).
-            key_fields["game_group_id"] = game_group_id
+        # Match the UNIQUE(game_group_id, user_email, game_external_id) index
+        # so a re-vote refreshes this group's row (and a vote in another group
+        # gets its own row).
+        key_fields = {
+            "game_external_id": game_id,
+            "user_email": user_email,
+            "game_group_id": game_group_id,
+        }
         update_fields = {"vote": 1, "created_at": datetime.now(timezone.utc)}
         successful_ids, errors = self.db_service.upsert_records(
             "game_votes", [(key_fields, update_fields)]
@@ -104,18 +104,15 @@ class VoteService:
             "voted": True,
         }
 
-    def _remove_vote(self, game_id: str, user_email: str, game_group_id: int = None) -> Dict[str, Any]:
+    def _remove_vote(self, game_id: str, user_email: str, game_group_id: int) -> Dict[str, Any]:
         """Remove the user's most recent active vote (within the 2-week window)."""
         cutoff = self._cutoff_time()
         active_filter = [
             {"col": "game_external_id", "op": "=", "val": game_id},
             {"col": "user_email", "op": "=", "val": user_email},
+            {"col": "game_group_id", "op": "=", "val": game_group_id},
             {"col": "created_at", "op": ">", "val": cutoff},
         ]
-        if game_group_id is not None:
-            active_filter.append(
-                {"col": "game_group_id", "op": "=", "val": game_group_id}
-            )
         active = self.db_service.read_table(
             "game_votes",
             filter_criteria=active_filter,
@@ -144,7 +141,7 @@ class VoteService:
         }
 
     def get_game_votes(
-        self, game_id: str, user_email: str = None, game_group_id: int = None
+        self, game_id: str, user_email: str, game_group_id: int
     ) -> Dict[str, Any]:
         """
         Get vote information for a game.
@@ -153,8 +150,9 @@ class VoteService:
 
         Args:
             game_id: The external (GUID7 UUID) id of the game
-            user_email: Optional email to check if this user has an active vote
-            game_group_id: Optional internal game group id to scope the votes to
+            user_email: Email used to check if this user has an active vote
+            game_group_id: Internal game group id to scope the votes to (the
+                router always resolves it)
 
         Returns:
             Dictionary with vote information
@@ -173,12 +171,9 @@ class VoteService:
         cutoff = self._cutoff_time()
         votes_filter = [
             {"col": "game_external_id", "op": "=", "val": game_id},
+            {"col": "game_group_id", "op": "=", "val": game_group_id},
             {"col": "created_at", "op": ">", "val": cutoff},
         ]
-        if game_group_id is not None:
-            votes_filter.append(
-                {"col": "game_group_id", "op": "=", "val": game_group_id}
-            )
         active_votes = self.db_service.read_table(
             "game_votes",
             filter_criteria=votes_filter,

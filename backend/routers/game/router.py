@@ -422,7 +422,7 @@ class GameRouter:
             raise HTTPException(status_code=500, detail="Default game group is missing")
         return rows[0]["id"]
 
-    def _get_game_votes(self, game_id: str, current_user: dict, game_group_id: int = None):
+    def _get_game_votes(self, game_id: str, current_user: dict, game_group_id: int):
         try:
             return self.vote_service.get_game_votes(
                 game_id, current_user["email"], game_group_id=game_group_id
@@ -433,7 +433,7 @@ class GameRouter:
             logger.error(f"Error retrieving votes: {str(e)}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"Failed to retrieve votes: {str(e)}")
 
-    def _vote_on_game(self, game_id: str, vote_request: VoteRequest, current_user: dict, game_group_id: int = None):
+    def _vote_on_game(self, game_id: str, vote_request: VoteRequest, current_user: dict, game_group_id: int):
         try:
             return self.vote_service.vote_on_game(
                 game_id, current_user["email"], vote_request.vote, game_group_id=game_group_id

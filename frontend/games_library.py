@@ -17,24 +17,11 @@ class GamesLibrary:
             games_grid: GamesGrid instance for reloading games after operations
         """
         self.games_grid = games_grid
-        self.add_game_form_visible = False
-        self.csv_upload_form_visible = False
-        self.add_game_by_bgg_form_visible = False
         document["add-game-btn"].bind("click", lambda e: self.show_add_game_form())
         document["add-game-by-bgg-btn"].bind(
             "click", lambda e: self.show_add_game_by_bgg_form()
         )
         document["upload-csv-btn"].bind("click", lambda e: self.show_csv_upload_form())
-
-    def show_notification(self, message, message_type="success", duration=4000):
-        """Display an inline notification message (unused - forms have their own message divs)
-
-        Args:
-            message: The message to display
-            message_type: Type of message ('success', 'error')
-            duration: How long to show the message in milliseconds
-        """
-        # This method is not used in games_library as each form has its own message div
 
     def show_add_game_form(self):
         """Display the add game form"""
@@ -81,7 +68,6 @@ class GamesLibrary:
         """
 
         form_container.innerHTML = form_html
-        self.add_game_form_visible = True
 
         # Hide the Add Game button
         add_game_btn = document["add-game-btn"]
@@ -102,7 +88,6 @@ class GamesLibrary:
         form_container = document["add-game-form-container"]
         if form_container:
             form_container.innerHTML = ""
-            self.add_game_form_visible = False
 
         # Show the Add Game button
         add_game_btn = document["add-game-btn"]
@@ -134,7 +119,6 @@ class GamesLibrary:
         """
 
         form_container.innerHTML = form_html
-        self.csv_upload_form_visible = True
 
         # Hide the Upload CSV button
         upload_csv_btn = document["upload-csv-btn"]
@@ -155,7 +139,6 @@ class GamesLibrary:
         form_container = document["csv-upload-form-container"]
         if form_container:
             form_container.innerHTML = ""
-            self.csv_upload_form_visible = False
 
         # Show the Upload CSV button
         upload_csv_btn = document["upload-csv-btn"]
@@ -191,7 +174,6 @@ class GamesLibrary:
         """
 
         form_container.innerHTML = form_html
-        self.add_game_by_bgg_form_visible = True
 
         # Hide the Add by BGG Link button
         add_bgg_btn = document["add-game-by-bgg-btn"]
@@ -212,7 +194,6 @@ class GamesLibrary:
         form_container = document["add-game-by-bgg-form-container"]
         if form_container:
             form_container.innerHTML = ""
-            self.add_game_by_bgg_form_visible = False
 
         # Show the Add by BGG Link button
         add_bgg_btn = document["add-game-by-bgg-btn"]
