@@ -1,7 +1,7 @@
 import jwt
 from fastapi import Depends, Header, HTTPException
 
-from jwt_config import get_jwt_secret
+from jwt_config import JWT_PAYLOAD_VERSION, get_jwt_secret
 
 
 class AuthDependencies:
@@ -24,7 +24,8 @@ class AuthDependencies:
             Dictionary containing user information from token
 
         Raises:
-            HTTPException: If token is invalid or expired
+            HTTPException: If token is invalid, expired, or minted under a
+                stale payload schema (missing or outdated ``token_version``)
         """
         try:
             # Never log the token or the secret — docker logs are readable.
@@ -32,13 +33,24 @@ class AuthDependencies:
                 token, self.jwt_secret, algorithms=[self.jwt_algorithm]
             )
             print(f"Decoded JWT payload: {payload}")
-            return payload
         except jwt.ExpiredSignatureError:
             print("JWT token has expired")
             raise HTTPException(status_code=401, detail="Token has expired")
         except jwt.InvalidTokenError:
             print("Invalid JWT token")
             raise HTTPException(status_code=401, detail="Invalid token")
+
+        # Stale payload schema (minted before the current claim set, or
+        # before a claim-schema bump): reject with 401 so the frontend's
+        # existing non-200 handling clears the token and shows the login
+        # view, instead of the user hitting 403s on group-scoped routes.
+        if payload.get("token_version") != JWT_PAYLOAD_VERSION:
+            print("JWT token has a stale payload version")
+            raise HTTPException(
+                status_code=401,
+                detail="Token is outdated; please log out and log back in",
+            )
+        return payload
 
     def get_current_user(self, authorization: str | None = Header(None)):
         """Dependency to verify user is authenticated"""
@@ -148,9 +160,10 @@ class AuthDependencies:
 
         Reads the ``group_authorizations`` claim baked at login
         (``{game group external id: [authorizations]}``).  A group the user
-        is not a member of — or a token minted before the claim existed —
-        yields an empty list, so the caller 403s and the user must log out
-        and back in to pick up group permissions."""
+        is not a member of yields an empty list, so the caller 403s and the
+        user must log out and back in to pick up group permissions.  Tokens
+        minted before the claim existed are rejected earlier — the
+        ``token_version`` gate in ``verify_jwt_token`` 401s them."""
         group_authorizations = current_user.get("group_authorizations") or {}
         return group_authorizations.get(str(game_group_id), [])
 
