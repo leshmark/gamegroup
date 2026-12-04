@@ -356,7 +356,11 @@ class GameNight(VoteMixin):
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", f"{BASE_URL}/api/v1/game?limit=1000&offset=0", True)
+        # The library read is group-scoped (game_group_id is required); use the
+        # nav-selected group persisted by the group switcher.
+        gid = storage.get("game_group_id", "")
+        group_suffix = f"&game_group_id={gid}" if gid else ""
+        req.open("GET", f"{BASE_URL}/api/v1/game?limit=1000&offset=0{group_suffix}", True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )

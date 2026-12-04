@@ -188,9 +188,11 @@ class VoteService:
             else False
         )
 
+        # Aggregate + caller's own state only — individual vote rows (which
+        # carry every voter's email) are deliberately not exposed, matching
+        # the /game-night/voters privacy intent ("only *that* a member voted").
         return {
             "game_id": game_id,
             "total_votes": total_votes,
             "user_has_voted": user_has_voted,
-            "votes": active_votes,
         }

@@ -5,7 +5,6 @@ from fastapi.responses import StreamingResponse
 import json
 import logging
 import io
-import uuid
 
 from .models import GameCreate, AddGameByBGGLink, VoteRequest
 from .helpers import (
@@ -19,6 +18,7 @@ from .csv_service import CSVService
 from .vote_service import VoteService
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
+from group_id_validator import GroupIdValidator
 
 logger = logging.getLogger(__name__)
 
@@ -30,13 +30,16 @@ class GameRouter:
         self.bgg_scraper = BGGScraper()
         self.csv_service = CSVService(self.db_service)
         self.vote_service = VoteService(self.db_service)
+        self.group_id_validator = GroupIdValidator(self.db_service)
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
         router = APIRouter(prefix="/api/v1/game", tags=["game"])
         require_viewer = self.auth_dependencies._get_require_viewer_dependency()
         require_contributor = self.auth_dependencies._get_require_contributor_dependency()
-        require_admin = self.auth_dependencies._get_require_admin_dependency()
+        require_groups_admin = (
+            self.auth_dependencies._get_require_groups_admin_dependency()
+        )
 
         @router.get("")
         def get_games(
@@ -51,18 +54,21 @@ class GameRouter:
             current_user: dict = Depends(require_viewer),
         ):
             """Retrieve the list of games with pagination, optional sorting, filtering, and full-text search.
-            Optionally scope to a game group via its external GUID7 id (?game_group_id=...), which limits
-            results to games owned by members of that group."""
+            ``game_group_id`` (external GUID7 id) is REQUIRED: results are limited to games owned by
+            members of that group, and the caller must hold viewer authorization in that group."""
+            if not game_group_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="game_group_id query parameter is required",
+                )
             try:
                 parsed_filter = DatabaseService.parse_http_filter_criteria(filter_criteria) if filter_criteria else None
             except (ValueError, TypeError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            group_id = None
-            if game_group_id:
-                group_id = self._resolve_group_external_id(game_group_id)
-                # Group-scoped read: the viewer authorization must be held in
-                # that group (JWT payload check, no DB query).
-                self.auth_dependencies.require_group_viewer(current_user, group_id)
+            group_id = self.group_id_validator.validate_group_id(game_group_id)
+            # Group-scoped read: the viewer authorization must be held in
+            # that group (JWT payload check, no DB query).
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_games(limit, offset, sort_by, sort_order, parsed_filter, search, columns, current_user, game_group_id=group_id)
 
         @router.post("")
@@ -91,17 +97,29 @@ class GameRouter:
 
         @router.get("/download-csv")
         def download_games_csv(
+            game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
         ):
-            """Download all games as a CSV file (viewer access required)"""
-            return self._download_games_csv(current_user)
+            """Download the game library as a CSV file, scoped to one game group.
+            ``game_group_id`` (external GUID7 id) is REQUIRED; the caller must hold
+            viewer authorization in that group."""
+            if not game_group_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="game_group_id query parameter is required",
+                )
+            group_id = self.group_id_validator.validate_group_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
+            return self._download_games_csv(current_user, game_group_id=group_id)
 
         @router.delete("/{game_id}")
         def delete_game(
             game_id: str,
-            current_user: dict = Depends(require_admin),
+            current_user: dict = Depends(require_groups_admin),
         ):
-            """Delete a game from the library by external GUID7 id (admin access required)"""
+            """Delete a game from the library by external GUID7 id
+            (groups-admin access required — the catalog is global, so deletion
+            is gated above per-group admin; owner decision 2026-12-04)"""
             return self._delete_game(game_id, current_user)
 
         @router.get("/{game_id}/vote")
@@ -112,7 +130,7 @@ class GameRouter:
         ):
             """Get vote information for a game by external GUID7 id (viewer access required). Returns all votes and aggregate data.
             Optionally scope to a game group via its external GUID7 id (?game_group_id=...)."""
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_game_votes(game_id, current_user, game_group_id=group_id)
 
@@ -123,7 +141,7 @@ class GameRouter:
             current_user: dict = Depends(require_viewer),
         ):
             """Record or remove a vote for a game (viewer access required). True = add vote, False = remove vote."""
-            group_id = self._resolve_group_external_id(vote_request.game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(vote_request.game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._vote_on_game(game_id, vote_request, current_user, game_group_id=group_id)
 
@@ -349,15 +367,33 @@ class GameRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to process CSV: {str(e)}")
 
-    def _download_games_csv(self, current_user: dict):
+    def _download_games_csv(self, current_user: dict, game_group_id: str):
         try:
-            games = self.db_service.read_table(
-                table_name="games_with_users",
-                columns=None,
-                sort_by="external_id",
-                sort_order="ASC",
-                limit=None,
-                offset=None,
+            # Scope the export to games whose owner is a member of the
+            # selected group — the same owner-membership filter _get_games
+            # applies for scoped library reads.
+            members = self.db_service.read_table(
+                table_name="game_group_users",
+                filter_criteria=[
+                    {"col": "game_group_external_id", "op": "=", "val": game_group_id}
+                ],
+                columns=["user_email"],
+            )
+            member_emails = [m["user_email"] for m in members]
+            games = (
+                []
+                if not member_emails
+                else self.db_service.read_table(
+                    table_name="games_with_users",
+                    filter_criteria=[
+                        {"col": "owner_email", "op": "IN", "val": member_emails}
+                    ],
+                    columns=None,
+                    sort_by="external_id",
+                    sort_order="ASC",
+                    limit=None,
+                    offset=None,
+                )
             )
 
             csv_content = self.csv_service.generate_csv_download(games)
@@ -391,44 +427,6 @@ class GameRouter:
             raise
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete game: {str(e)}")
-
-    def _resolve_group_external_id(self, game_group_external_id: str = None) -> str:
-        """Validate an external (GUID7) game group id and confirm the group exists.
-
-        When omitted, falls back to the seeded Default group; the resolved
-        external id is what every group-scoped table stores."""
-        if game_group_external_id:
-            try:
-                uuid.UUID(str(game_group_external_id))
-            except ValueError:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Game group '{game_group_external_id}' not found",
-                )
-            rows = self.db_service.read_table(
-                table_name="game_groups",
-                filter_criteria=[
-                    {"col": "external_id", "op": "=", "val": game_group_external_id}
-                ],
-                columns=["external_id"],
-                limit=1,
-            )
-            if not rows:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Game group '{game_group_external_id}' not found",
-                )
-            return rows[0]["external_id"]
-
-        rows = self.db_service.read_table(
-            table_name="game_groups",
-            filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
-            columns=["external_id"],
-            limit=1,
-        )
-        if not rows:
-            raise HTTPException(status_code=500, detail="Default game group is missing")
-        return rows[0]["external_id"]
 
     def _get_game_votes(self, game_id: str, current_user: dict, game_group_id: str):
         try:

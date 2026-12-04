@@ -1,7 +1,6 @@
 """Admin routes for user and system administration"""
 
 import base64
-import uuid
 
 import psycopg2
 from fastapi import APIRouter, HTTPException, Depends, Request
@@ -17,6 +16,7 @@ from .models import (
 )
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
+from group_id_validator import GroupIdValidator
 
 # Uploaded group logos: size cap and the formats whose magic bytes we accept.
 # The declared MIME type is only a claim; the signature check is what counts.
@@ -34,6 +34,7 @@ class AdminRouter:
         self.db_service = DatabaseService()
         self.auth_dependencies = AuthDependencies()
         self.auth_service = AuthService(self.db_service)
+        self.group_id_validator = GroupIdValidator(self.db_service)
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -186,7 +187,7 @@ class AdminRouter:
             # the same external id.
             group_external_id = None
             if game_group_id:
-                group_external_id = self._resolve_game_group(game_group_id)["external_id"]
+                group_external_id = self.group_id_validator.validate_group(game_group_id)["external_id"]
 
             conn = self.db_service.get_connection()
             try:
@@ -309,7 +310,7 @@ class AdminRouter:
             # group in the request they fall back to the Default group (which
             # every pre-existing user belongs to).
             if user.game_group_id:
-                target_group = self._resolve_game_group(user.game_group_id)
+                target_group = self.group_id_validator.validate_group(user.game_group_id)
             else:
                 default_group = self.db_service.read_table(
                     table_name="game_groups",
@@ -405,27 +406,6 @@ class AdminRouter:
     # Game group administration
     # ------------------------------------------------------------------
 
-    def _resolve_game_group(self, group_external_id: str):
-        """Look up a game group by GUID7 external id; 404 if it doesn't exist."""
-        try:
-            uuid.UUID(str(group_external_id))
-        except ValueError:
-            raise HTTPException(
-                status_code=404, detail=f"Game group '{group_external_id}' not found"
-            )
-        rows = self.db_service.read_table(
-            table_name="game_groups",
-            filter_criteria=[
-                {"col": "external_id", "op": "=", "val": group_external_id}
-            ],
-            columns=["external_id", "name"],
-        )
-        if not rows:
-            raise HTTPException(
-                status_code=404, detail=f"Game group '{group_external_id}' not found"
-            )
-        return rows[0]
-
     def _get_game_groups(self, current_user: dict):
         try:
             groups = self.db_service.read_table(
@@ -459,7 +439,7 @@ class AdminRouter:
     def _upsert_game_group(self, group: GameGroupUpsert, current_user: dict):
         try:
             if group.external_id:
-                existing = self._resolve_game_group(group.external_id)
+                existing = self.group_id_validator.validate_group(group.external_id)
                 # name is UNIQUE; reject a rename that collides with another group
                 clashes = self.db_service.read_table(
                     table_name="game_groups",
@@ -508,7 +488,7 @@ class AdminRouter:
 
     def _upload_game_group_image(self, group_id: str, upload: GameGroupImageUpload):
         try:
-            group = self._resolve_game_group(group_id)
+            group = self.group_id_validator.validate_group(group_id)
 
             content_type = (upload.content_type or "").strip().lower()
             if content_type not in GROUP_IMAGE_SIGNATURES:
@@ -585,7 +565,7 @@ class AdminRouter:
 
     def _delete_game_group(self, group_id: str, current_user: dict):
         try:
-            group = self._resolve_game_group(group_id)
+            group = self.group_id_validator.validate_group(group_id)
             if group["name"] == "Default":
                 raise HTTPException(
                     status_code=409, detail="Cannot delete the Default game group"
@@ -643,7 +623,7 @@ class AdminRouter:
 
     def _get_group_users(self, group_id, limit, offset, sort_by, sort_order, current_user):
         try:
-            group = self._resolve_game_group(group_id)
+            group = self.group_id_validator.validate_group(group_id)
             memberships = self.db_service.read_table(
                 table_name="game_group_users",
                 filter_criteria=[
@@ -689,7 +669,7 @@ class AdminRouter:
 
     def _add_group_user(self, group_id: str, member: GameGroupMemberRequest, current_user: dict):
         try:
-            group = self._resolve_game_group(group_id)
+            group = self.group_id_validator.validate_group(group_id)
 
             user_rows = self.db_service.read_table(
                 table_name="users",
@@ -740,7 +720,7 @@ class AdminRouter:
 
     def _remove_group_user(self, group_id: str, user_email: str, current_user: dict):
         try:
-            group = self._resolve_game_group(group_id)
+            group = self.group_id_validator.validate_group(group_id)
             successful_ids, errors = self.db_service.delete_records(
                 "game_group_users",
                 [{"game_group_external_id": group["external_id"], "user_email": user_email}],
