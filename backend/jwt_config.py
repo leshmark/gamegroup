@@ -7,6 +7,15 @@ refuses to mint or accept tokens — unless JWT_PRIVATE_KEY is configured.
 
 import os
 
+# JWT payload schema version, baked into every token as ``token_version``.
+# Bump this whenever the claim schema changes (new required claims, payload
+# reshaping) so tokens minted under the old schema are rejected with a 401
+# that drives the logout/re-login flow, instead of failing confusingly
+# downstream (e.g. 403s on group-scoped routes).  Tokens with no
+# ``token_version`` claim at all — minted before this claim existed — are
+# treated as stale the same way.
+JWT_PAYLOAD_VERSION = 1
+
 # Values that must never sign tokens: the old Python fallback and the old
 # compose default.
 _PLACEHOLDER_SECRETS = frozenset(

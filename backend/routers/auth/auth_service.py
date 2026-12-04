@@ -6,7 +6,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
 
-from jwt_config import get_jwt_secret
+from jwt_config import JWT_PAYLOAD_VERSION, get_jwt_secret
 
 
 class AuthService:
@@ -191,6 +191,13 @@ class AuthService:
         frontend UI gating use.  Authorizations are baked at login — changes
         only take effect after logout/login (same as before).
 
+        The payload also carries ``token_version`` (``jwt_config.JWT_PAYLOAD_VERSION``):
+        the schema version of the claim set.  ``AuthDependencies.verify_jwt_token``
+        rejects tokens whose version is missing or stale with a 401, which the
+        frontend turns into a forced logout/re-login — so a claim-schema change
+        (bump the constant) cleanly retires every token minted under the old
+        schema instead of leaving them to fail as 403s.
+
         Args:
             email: User's email address
             expires_in_hours: Number of hours until JWT expiration (default: 8760)
@@ -228,6 +235,7 @@ class AuthService:
             "iat": datetime.now(timezone.utc),
             "authorizations": union,
             "group_authorizations": group_authorizations,
+            "token_version": JWT_PAYLOAD_VERSION,
         }
 
         # Payload is logged by design; the signing secret never is.
