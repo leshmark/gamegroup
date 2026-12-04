@@ -4,3 +4,6 @@
 .env.test
 *.pyc
 backups/
+
+# Personal Claude Code project memory — not part of the repo
+CLAUDE.md
