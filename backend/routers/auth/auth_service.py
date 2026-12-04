@@ -183,6 +183,14 @@ class AuthService:
         """
         Create a JWT token for authenticated user
 
+        The payload carries the user's authorizations **per game group**
+        (``group_authorizations``: ``{game group external id: [authorizations]}``,
+        read straight from ``game_group_users``) so routers can check
+        group-level permissions from the token without a DB query, plus the
+        flat cross-group union (``authorizations``) that ``/auth/me`` and the
+        frontend UI gating use.  Authorizations are baked at login — changes
+        only take effect after logout/login (same as before).
+
         Args:
             email: User's email address
             expires_in_hours: Number of hours until JWT expiration (default: 8760)
@@ -190,24 +198,37 @@ class AuthService:
         Returns:
             Encoded JWT token string
         """
-        # read from the users view (authorizations come from game_group_users)
-        # and add roles/permissions to JWT if needed
-        results = self.db_service.read_table(
-            table_name="users_with_authorizations",
+        user_rows = self.db_service.read_table(
+            table_name="users",
             filter_criteria=[{"col": "email", "op": "=", "val": email}],
+            columns=["username"],
+            limit=1,
         )
-        user_data = results[0] if results else None
+        user_data = user_rows[0] if user_rows else None
+
+        memberships = self.db_service.read_table(
+            table_name="game_group_users",
+            filter_criteria=[{"col": "user_email", "op": "=", "val": email}],
+            columns=["game_group_external_id", "authorizations"],
+        )
+        group_authorizations = {}
+        for membership in memberships:
+            auths = membership.get("authorizations") or ""
+            group_authorizations[str(membership["game_group_external_id"])] = [
+                k.strip() for k in auths.split(",") if k.strip()
+            ]
+        # Flat union across groups — kept for /auth/me, the frontend, and the
+        # coarse require_* gates on non-group-scoped endpoints.
+        union = sorted({a for auths in group_authorizations.values() for a in auths})
 
         payload = {
             "email": email,
-            "username": user_data.get("username", ""),
+            "username": (user_data or {}).get("username", ""),
             "exp": datetime.now(timezone.utc) + timedelta(hours=expires_in_hours),
             "iat": datetime.now(timezone.utc),
+            "authorizations": union,
+            "group_authorizations": group_authorizations,
         }
-
-        if user_data and "authorizations" in user_data:
-            auths = user_data["authorizations"] or ""
-            payload["authorizations"] = [k.strip() for k in auths.split(",") if k.strip()]
 
         # Payload is logged by design; the signing secret never is.
         print(f"Creating JWT with payload: {payload}")

@@ -134,3 +134,51 @@ class AuthDependencies:
             return self.require_viewer(current_user)
 
         return dependency
+
+    # ------------------------------------------------------------------
+    # Group-scoped authorization checks — JWT payload only, no DB query.
+    # The routers call these after resolving the request's game group id
+    # (the id arrives in query/body/path, so a FastAPI dependency cannot
+    # see it for POST bodies).  The coarse require_* dependencies above
+    # stay as the gate for endpoints that are not group-scoped.
+    # ------------------------------------------------------------------
+
+    def get_group_authorizations(self, current_user: dict, game_group_id: str) -> list:
+        """The authorizations this user's JWT grants them in one game group.
+
+        Reads the ``group_authorizations`` claim baked at login
+        (``{game group external id: [authorizations]}``).  A group the user
+        is not a member of — or a token minted before the claim existed —
+        yields an empty list, so the caller 403s and the user must log out
+        and back in to pick up group permissions."""
+        group_authorizations = current_user.get("group_authorizations") or {}
+        return group_authorizations.get(str(game_group_id), [])
+
+    def require_group_viewer(self, current_user: dict, game_group_id: str) -> dict:
+        """Guard: viewer (or higher) authorization in this specific group."""
+        authorizations = self.get_group_authorizations(current_user, game_group_id)
+        if not any(
+            r in authorizations for r in ("is_viewer", "is_contributor", "is_admin")
+        ):
+            raise HTTPException(
+                status_code=403, detail="Viewer access required for this game group"
+            )
+        return current_user
+
+    def require_group_contributor(self, current_user: dict, game_group_id: str) -> dict:
+        """Guard: contributor (or admin) authorization in this specific group."""
+        authorizations = self.get_group_authorizations(current_user, game_group_id)
+        if "is_contributor" not in authorizations and "is_admin" not in authorizations:
+            raise HTTPException(
+                status_code=403, detail="Contributor access required for this game group"
+            )
+        return current_user
+
+    def require_group_admin(self, current_user: dict, game_group_id: str) -> dict:
+        """Guard: admin authorization in this specific group."""
+        authorizations = self.get_group_authorizations(current_user, game_group_id)
+        if "is_admin" not in authorizations:
+            raise HTTPException(
+                status_code=403, detail="Admin access required for this game group"
+            )
+        return current_user
