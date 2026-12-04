@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from .models import GameNightSessionCreate, GameNightCommentCreate
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
+from group_id_validator import GroupIdValidator
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ class GameNightRouter:
     def __init__(self):
         self.db_service = DatabaseService()
         self.auth_dependencies = AuthDependencies()
+        self.group_id_validator = GroupIdValidator(self.db_service)
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -40,7 +42,7 @@ class GameNightRouter:
                 parsed_filter = DatabaseService.parse_http_filter_criteria(filter_criteria) if filter_criteria else None
             except (ValueError, TypeError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_game_night_sessions(
                 limit, offset, current_user, filter_criteria=parsed_filter, game_group_id=group_id
@@ -62,7 +64,7 @@ class GameNightRouter:
         ):
             """Retrieve the top voted games for next play (viewer access required).
             Optionally scope to a game group via its external GUID7 id."""
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_requested_games(limit, current_user, game_group_id=group_id)
 
@@ -79,7 +81,7 @@ class GameNightRouter:
             all games with active votes are returned. Optionally scope to a game
             group via its external GUID7 id (?game_group_id=...).
             """
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_vote_counts(game_ids, current_user, game_group_id=group_id)
 
@@ -92,7 +94,7 @@ class GameNightRouter:
             (viewer access required). Only *that* a member voted is exposed —
             not what they voted for or their vote values. Optionally scope to a
             game group via its external GUID7 id (?game_group_id=...)."""
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_voters(current_user, game_group_id=group_id)
 
@@ -104,7 +106,7 @@ class GameNightRouter:
             """Retrieve the members of a game group (viewer access required).
             Feeds the session form's attendee multi-select. Optionally scope to
             a game group via its external GUID7 id (?game_group_id=...)."""
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_group_members(group_id)
 
@@ -123,7 +125,7 @@ class GameNightRouter:
         ):
             """Retrieve recent discussion comments for the upcoming game night session (viewer access required).
             Optionally scope to a game group via its external GUID7 id."""
-            group_id = self._resolve_group_external_id(game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_discussion_comments(current_user, game_group_id=group_id)
 
@@ -144,45 +146,6 @@ class GameNightRouter:
             return self._delete_discussion_comment(comment_id, current_user)
 
         return router
-
-    def _resolve_group_external_id(self, game_group_external_id: str = None) -> str:
-        """Validate an external (GUID7) game group id and confirm the group exists.
-
-        When omitted, falls back to the seeded Default group; the resolved
-        external id is what game_night_sessions / game_votes /
-        game_night_comments store in ``game_group_external_id``."""
-        if game_group_external_id:
-            try:
-                uuid.UUID(str(game_group_external_id))
-            except ValueError:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Game group '{game_group_external_id}' not found",
-                )
-            rows = self.db_service.read_table(
-                table_name="game_groups",
-                filter_criteria=[
-                    {"col": "external_id", "op": "=", "val": game_group_external_id}
-                ],
-                columns=["external_id"],
-                limit=1,
-            )
-            if not rows:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Game group '{game_group_external_id}' not found",
-                )
-            return rows[0]["external_id"]
-
-        rows = self.db_service.read_table(
-            table_name="game_groups",
-            filter_criteria=[{"col": "name", "op": "=", "val": "Default"}],
-            columns=["external_id"],
-            limit=1,
-        )
-        if not rows:
-            raise HTTPException(status_code=500, detail="Default game group is missing")
-        return rows[0]["external_id"]
 
     def _get_group_members(self, game_group_id: str):
         """Return the members of a game group (email + username), read from the
@@ -294,7 +257,7 @@ class GameNightRouter:
             # game_group_id arrives as an external GUID7 string; validate it
             # (falling back to Default) and store it on the session row.
             data_fields = session.model_dump(exclude_none=True, exclude={"game_group_id"})
-            group_id = self._resolve_group_external_id(session.game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(session.game_group_id)
             # Logging a session requires the contributor authorization in the
             # session's own group (JWT payload check, no DB query).
             self.auth_dependencies.require_group_contributor(current_user, group_id)
@@ -525,7 +488,7 @@ class GameNightRouter:
             else:
                 display_name = username or author_email
 
-            group_id = self._resolve_group_external_id(comment.game_group_id)
+            group_id = self.group_id_validator.validate_group_id_or_default(comment.game_group_id)
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             data_fields = {
                 "comment_text": comment.comment_text.strip(),

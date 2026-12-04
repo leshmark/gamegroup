@@ -162,9 +162,13 @@ class GameLibraryUpdater:
 
         fetch_req = ajax.Ajax()
         fetch_req.bind("complete", on_games_fetched)
+        # The library read is group-scoped (game_group_id is required); use the
+        # nav-selected group persisted by the group switcher.
+        gid = storage.get("game_group_id", "")
+        group_suffix = f"&game_group_id={gid}" if gid else ""
         fetch_req.open(
             "GET",
-            f"{BASE_URL}/api/v1/game?limit=1000&filter_criteria={filter_str}",
+            f"{BASE_URL}/api/v1/game?limit=1000&filter_criteria={filter_str}{group_suffix}",
             True,
         )
         fetch_req.set_header("Authorization", f"Bearer {auth_token}")
