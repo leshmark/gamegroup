@@ -41,6 +41,7 @@ class GameNightRouter:
             except (ValueError, TypeError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_game_night_sessions(
                 limit, offset, current_user, filter_criteria=parsed_filter, game_group_id=group_id
             )
@@ -62,6 +63,7 @@ class GameNightRouter:
             """Retrieve the top voted games for next play (viewer access required).
             Optionally scope to a game group via its external GUID7 id."""
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_requested_games(limit, current_user, game_group_id=group_id)
 
         @router.get("/vote-counts")
@@ -78,6 +80,7 @@ class GameNightRouter:
             group via its external GUID7 id (?game_group_id=...).
             """
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_vote_counts(game_ids, current_user, game_group_id=group_id)
 
         @router.get("/voters")
@@ -90,6 +93,7 @@ class GameNightRouter:
             not what they voted for or their vote values. Optionally scope to a
             game group via its external GUID7 id (?game_group_id=...)."""
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_voters(current_user, game_group_id=group_id)
 
         @router.get("/group-members")
@@ -101,6 +105,7 @@ class GameNightRouter:
             Feeds the session form's attendee multi-select. Optionally scope to
             a game group via its external GUID7 id (?game_group_id=...)."""
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_group_members(group_id)
 
         @router.delete("/{session_id}")
@@ -119,6 +124,7 @@ class GameNightRouter:
             """Retrieve recent discussion comments for the upcoming game night session (viewer access required).
             Optionally scope to a game group via its external GUID7 id."""
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_discussion_comments(current_user, game_group_id=group_id)
 
         @router.post("/discussion")
@@ -289,6 +295,9 @@ class GameNightRouter:
             # (falling back to Default) and store it on the session row.
             data_fields = session.model_dump(exclude_none=True, exclude={"game_group_id"})
             group_id = self._resolve_group_external_id(session.game_group_id)
+            # Logging a session requires the contributor authorization in the
+            # session's own group (JWT payload check, no DB query).
+            self.auth_dependencies.require_group_contributor(current_user, group_id)
             data_fields["game_group_external_id"] = group_id
             data_fields["logged_by"] = current_user["email"]
 
@@ -439,6 +448,17 @@ class GameNightRouter:
             try:
                 from psycopg2 import sql
                 with conn.cursor() as cursor:
+                    # The request carries no group id — take it from the row
+                    # and require the admin authorization in that group.
+                    cursor.execute(
+                        "SELECT game_group_external_id FROM game_night_sessions WHERE external_id = %s::uuid",
+                        [session_id],
+                    )
+                    group_row = cursor.fetchone()
+                    if not group_row:
+                        raise HTTPException(status_code=404, detail=f"Game night session {session_id} not found")
+                    self.auth_dependencies.require_group_admin(current_user, str(group_row[0]))
+
                     cursor.execute(
                         sql.SQL("DELETE FROM game_night_sessions WHERE external_id = %s::uuid RETURNING external_id"),
                         [session_id],
@@ -505,11 +525,13 @@ class GameNightRouter:
             else:
                 display_name = username or author_email
 
+            group_id = self._resolve_group_external_id(comment.game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             data_fields = {
                 "comment_text": comment.comment_text.strip(),
                 "author_email": author_email,
                 "display_name": display_name,
-                "game_group_external_id": self._resolve_group_external_id(comment.game_group_id),
+                "game_group_external_id": group_id,
             }
 
             successful_ids, errors = self.db_service.upsert_records(
@@ -531,6 +553,17 @@ class GameNightRouter:
             try:
                 from psycopg2 import sql
                 with conn.cursor() as cursor:
+                    # The request carries no group id — take it from the row
+                    # and require the admin authorization in that group.
+                    cursor.execute(
+                        "SELECT game_group_external_id FROM game_night_comments WHERE external_id = %s::uuid",
+                        [comment_id],
+                    )
+                    group_row = cursor.fetchone()
+                    if not group_row:
+                        raise HTTPException(status_code=404, detail=f"Comment {comment_id} not found")
+                    self.auth_dependencies.require_group_admin(current_user, str(group_row[0]))
+
                     cursor.execute(
                         sql.SQL("DELETE FROM game_night_comments WHERE external_id = %s::uuid RETURNING external_id"),
                         [comment_id],

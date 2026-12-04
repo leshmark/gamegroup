@@ -57,7 +57,13 @@ class GameRouter:
                 parsed_filter = DatabaseService.parse_http_filter_criteria(filter_criteria) if filter_criteria else None
             except (ValueError, TypeError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            return self._get_games(limit, offset, sort_by, sort_order, parsed_filter, search, columns, current_user, game_group_id=game_group_id)
+            group_id = None
+            if game_group_id:
+                group_id = self._resolve_group_external_id(game_group_id)
+                # Group-scoped read: the viewer authorization must be held in
+                # that group (JWT payload check, no DB query).
+                self.auth_dependencies.require_group_viewer(current_user, group_id)
+            return self._get_games(limit, offset, sort_by, sort_order, parsed_filter, search, columns, current_user, game_group_id=group_id)
 
         @router.post("")
         def upsert_game(
@@ -107,6 +113,7 @@ class GameRouter:
             """Get vote information for a game by external GUID7 id (viewer access required). Returns all votes and aggregate data.
             Optionally scope to a game group via its external GUID7 id (?game_group_id=...)."""
             group_id = self._resolve_group_external_id(game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_game_votes(game_id, current_user, game_group_id=group_id)
 
         @router.post("/{game_id}/vote")
@@ -117,6 +124,7 @@ class GameRouter:
         ):
             """Record or remove a vote for a game (viewer access required). True = add vote, False = remove vote."""
             group_id = self._resolve_group_external_id(vote_request.game_group_id)
+            self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._vote_on_game(game_id, vote_request, current_user, game_group_id=group_id)
 
         return router
@@ -126,14 +134,14 @@ class GameRouter:
             search_cols = ["title", "owner"] if search else None
             combined_filter = list(filter_criteria or [])
             if game_group_id:
+                # game_group_id is already resolved/validated by the caller.
                 # Narrow the library to games whose owner is a member of the
                 # selected group (owner is resolved by the games_with_users
                 # view from the games_users junction table).
-                group_external_id = self._resolve_group_external_id(game_group_id)
                 members = self.db_service.read_table(
                     table_name="game_group_users",
                     filter_criteria=[
-                        {"col": "game_group_external_id", "op": "=", "val": group_external_id}
+                        {"col": "game_group_external_id", "op": "=", "val": game_group_id}
                     ],
                     columns=["user_email"],
                 )
@@ -166,7 +174,7 @@ class GameRouter:
             )
             return {"games": games, "total": total_count, "limit": limit, "offset": offset}
         except HTTPException:
-            # e.g. 404 from _resolve_group_external_id — don't rewrap as 500
+            # don't rewrap intentional HTTP errors as 500
             raise
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
