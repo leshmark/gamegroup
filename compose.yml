@@ -74,6 +74,9 @@ services:
       HTTPS_PORT: ${HTTPS_PORT:-8443}
       SERVER_NAME: ${SERVER_NAME:-localhost}
       CERT_PATH: ${CERT_PATH:-./certs}
+      # Footer contact address substituted into served HTML (see nginx.conf
+      # sub_filter).  Default matches the hard-coded link in index.html.
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-gamegroup-contact@marklesh.com}
     network_mode: "host"
     volumes:
       - ${CERT_PATH}:/etc/letsencrypt:ro
