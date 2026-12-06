@@ -4,6 +4,7 @@ from browser import ajax, document, window
 from browser.local_storage import storage
 
 from config import BASE_URL
+from utils import has_authorization
 
 
 class Navigation:
@@ -57,11 +58,7 @@ class Navigation:
 
     def has_authorization(self, permission):
         """Check if current user has a specific authorization"""
-        return (
-            self.current_user.current_user_info
-            and permission
-            in self.current_user.current_user_info.get("authorizations", [])
-        )
+        return has_authorization(self.current_user, permission)
 
     def set_element_visibility(self, element_id, visible):
         """Set visibility of a DOM element"""
@@ -146,8 +143,8 @@ class Navigation:
         elif hash_value == "games":
             self.games_grid.load_games()
 
-    def update_navigation(self):
-        """Update navigation links and display section based on authentication status and URL hash"""
+    def _update_nav_visibility(self):
+        """Show/hide the login/logout links, permission-gated nav items, and the group switcher."""
         # Get navigation elements
         logout_container = document.select(".logout-container")
         login_container = document.select(".login-container")
@@ -194,14 +191,11 @@ class Navigation:
             logout_container[0].style.display = "none"
             login_container[0].style.display = "block"
 
-        # Handle URL hash changes and show appropriate section
-        hash_value = window.location.hash[1:]  # Remove the # symbol
+    def _show_section(self, hash_value):
+        """Show the section for the current hash and load its data.
 
-        # Hide all sections first
-        sections = document.select(".content-section")
-        for section in sections:
-            section.style.display = "none"
-
+        Redirects to About when the hash names a section the user may not see.
+        """
         # Show the target section and load its data
         if hash_value:
             target = document.get(selector=f"#{hash_value}")
@@ -260,3 +254,16 @@ class Navigation:
             else:
                 target = document.get(selector="#about")
                 target[0].style.display = "block"
+
+    def update_navigation(self):
+        """Update navigation links and display section based on authentication status and URL hash"""
+        self._update_nav_visibility()
+
+        hash_value = window.location.hash[1:]  # Remove the # symbol
+
+        # Hide all sections first
+        sections = document.select(".content-section")
+        for section in sections:
+            section.style.display = "none"
+
+        self._show_section(hash_value)

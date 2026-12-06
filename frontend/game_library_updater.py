@@ -4,6 +4,7 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
+from utils import group_suffix
 
 
 class GameLibraryUpdater:
@@ -164,11 +165,9 @@ class GameLibraryUpdater:
         fetch_req.bind("complete", on_games_fetched)
         # The library read is group-scoped (game_group_id is required); use the
         # nav-selected group persisted by the group switcher.
-        gid = storage.get("game_group_id", "")
-        group_suffix = f"&game_group_id={gid}" if gid else ""
         fetch_req.open(
             "GET",
-            f"{BASE_URL}/api/v1/game?limit=1000&filter_criteria={filter_str}{group_suffix}",
+            f"{BASE_URL}/api/v1/game?limit=1000&filter_criteria={filter_str}{group_suffix()}",
             True,
         )
         fetch_req.set_header("Authorization", f"Bearer {auth_token}")

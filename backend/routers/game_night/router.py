@@ -291,16 +291,34 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to create game night session: {str(e)}")
 
+    def _latest_session_column(self, column: str, game_group_id: str = None):
+        """Return *column* from the most recent game night session in the group
+        — the row with the greatest session_date, i.e. the same row
+        _get_game_night_sessions would return first — or None when the group
+        has no sessions.  A minimal read_table query: the cutoff helpers below
+        need one date column, not the fully-enriched session payload (which
+        runs per-session game-detail and username lookups)."""
+        combined_filter = []
+        if game_group_id is not None:
+            combined_filter.append(
+                {"col": "game_group_external_id", "op": "=", "val": game_group_id}
+            )
+        rows = self.db_service.read_table(
+            table_name="game_night_sessions",
+            filter_criteria=combined_filter,
+            columns=[column],
+            sort_by="session_date",
+            sort_order="DESC",
+            limit=1,
+        )
+        return rows[0].get(column) if rows else None
+
     def _get_vote_cutoff(self, current_user: dict, game_group_id: str = None) -> datetime:
         """Return the oldest timestamp that still counts as an active vote:
         max(14 days ago, most recent game night session in the group)."""
         fourteen_days_ago = datetime.now(timezone.utc) - timedelta(days=14)
-        latest = self._get_game_night_sessions(
-            limit=1, offset=0, current_user=current_user, game_group_id=game_group_id
-        )
-        sessions = latest.get("sessions", [])
-        if sessions and sessions[0].get("created_at"):
-            latest_session_date = sessions[0]["created_at"]
+        latest_session_date = self._latest_session_column("created_at", game_group_id)
+        if latest_session_date:
             if isinstance(latest_session_date, str):
                 latest_session_date = datetime.fromisoformat(latest_session_date)
                 if latest_session_date.tzinfo is None:
@@ -327,7 +345,7 @@ class GameNightRouter:
                     parsed_ids.append(part.strip())
 
             cutoff = self._get_vote_cutoff(current_user, game_group_id)
-            counts = self.vote_counts_by_game(
+            counts = self._vote_counts_by_game(
                 game_ids=parsed_ids, cutoff=cutoff, game_group_id=game_group_id
             )
             return {
@@ -376,7 +394,7 @@ class GameNightRouter:
             cutoff = self._get_vote_cutoff(current_user, game_group_id)
 
             # Count active votes per game within the window (single aggregate query)
-            counts = self.vote_counts_by_game(cutoff=cutoff, game_group_id=game_group_id)
+            counts = self._vote_counts_by_game(cutoff=cutoff, game_group_id=game_group_id)
             if not counts:
                 return {"games": []}
 
@@ -446,12 +464,8 @@ class GameNightRouter:
         hide every discussion comment."""
         now = datetime.now(timezone.utc)
         fourteen_days_ago = now - timedelta(days=14)
-        latest = self._get_game_night_sessions(
-            limit=1, offset=0, current_user=current_user, game_group_id=game_group_id
-        )
-        sessions = latest.get("sessions", [])
-        if sessions and sessions[0].get("session_date"):
-            latest_session_date = sessions[0]["session_date"]
+        latest_session_date = self._latest_session_column("session_date", game_group_id)
+        if latest_session_date:
             if isinstance(latest_session_date, str):
                 latest_session_date = datetime.fromisoformat(latest_session_date)
                 if latest_session_date.tzinfo is None:
@@ -543,7 +557,7 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to delete comment: {str(e)}")
 
-    def vote_counts_by_game(self, game_ids: list = None, cutoff: datetime = None, game_group_id: str = None) -> dict:
+    def _vote_counts_by_game(self, game_ids: list = None, cutoff: datetime = None, game_group_id: str = None) -> dict:
         """Count active next-play votes per game in a single aggregate query.
 
         Args:

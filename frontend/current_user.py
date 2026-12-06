@@ -34,13 +34,11 @@ class CurrentUser:
                 self.current_user_info = response
                 if self.update_navigation:
                     self.update_navigation()
-                print("CurrentUser: ", self.current_user_info)
                 self.logged_in = True
                 if self.on_ready:
                     self.on_ready()
                 return response
             else:
-                print("Failed to fetch user info")
                 storage.pop("auth_token", None)
                 self.current_user_info = {}
                 self.logged_in = False

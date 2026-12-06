@@ -115,8 +115,13 @@ class Application:
         
         Sets allowed origins from the ALLOWED_ORIGINS environment variable
         (comma-separated list). Defaults to local development origins.
-        Allows all HTTP methods and headers, and enables credentials.
-        
+        Methods and headers are limited to what the routers and the Brython
+        frontend actually use: GET/POST/DELETE (no PUT/PATCH routes exist;
+        OPTIONS preflight is handled by CORSMiddleware itself) and the
+        Authorization/Content-Type request headers.  Credentials stay off —
+        auth is a Bearer JWT in localStorage, never a cookie (no Set-Cookie
+        anywhere in the backend).
+
         Args:
             app: The FastAPI application instance to configure
         """
@@ -126,9 +131,9 @@ class Application:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=allowed_origins,
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Authorization", "Content-Type"],
         )
 
     def _register_startup_events(self, app: FastAPI):

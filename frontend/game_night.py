@@ -5,7 +5,7 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from utils import rulespal_url
+from utils import group_suffix, has_authorization, rulespal_url
 from vote_mixin import VoteMixin
 
 
@@ -71,10 +71,9 @@ class GameNight(VoteMixin):
                 section[0].style.display = "none"
 
     def _has_contributor_or_admin(self):
-        if not self.current_user or not self.current_user.current_user_info:
-            return False
-        auth = self.current_user.current_user_info.get("authorizations", [])
-        return "is_contributor" in auth or "is_admin" in auth
+        return has_authorization(self.current_user, "is_contributor") or has_authorization(
+            self.current_user, "is_admin"
+        )
 
     def _bind_log_form_btn(self):
         btn = document.get(selector="#log-a-play-btn")
@@ -358,9 +357,11 @@ class GameNight(VoteMixin):
         req.bind("complete", on_complete)
         # The library read is group-scoped (game_group_id is required); use the
         # nav-selected group persisted by the group switcher.
-        gid = storage.get("game_group_id", "")
-        group_suffix = f"&game_group_id={gid}" if gid else ""
-        req.open("GET", f"{BASE_URL}/api/v1/game?limit=1000&offset=0{group_suffix}", True)
+        req.open(
+            "GET",
+            f"{BASE_URL}/api/v1/game?limit=1000&offset=0{group_suffix()}",
+            True,
+        )
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )
@@ -395,16 +396,12 @@ class GameNight(VoteMixin):
 
     def _handle_select_change(self, event):
         """Cache the highlighted game id in a hidden input and fill the search box"""
-        from browser import console
-
         select_el = document.get(selector="#games-played-select")
         search_input = document.get(selector="#games-played-search")
         pending_input = document.get(selector="#pending-game-id")
         if not select_el:
-            console.log("[GameNight] _handle_select_change: select_el not found")
             return
         game_id_str = select_el[0].value
-        console.log(f"[GameNight] select change: value='{game_id_str}'")
         if not game_id_str:
             return
         game_id = game_id_str  # external GUID7 id (string)
@@ -412,34 +409,19 @@ class GameNight(VoteMixin):
         game_title = id_to_title.get(game_id, "")
         if pending_input:
             pending_input[0].value = game_id_str
-            console.log(f"[GameNight] wrote pending-game-id={game_id_str}")
-        else:
-            console.log("[GameNight] pending-game-id input NOT FOUND in DOM")
         if search_input and game_title:
             search_input[0].value = game_title
 
     def _handle_add_play_game_btn(self, event):
         """Add the pending game (from hidden input) to the selected games list"""
-        from browser import console
-
-        console.log("[GameNight] Add button clicked")
         pending_input = document.get(selector="#pending-game-id")
-        console.log(f"[GameNight] pending_input found: {bool(pending_input)}")
         if not pending_input or not pending_input[0].value:
-            console.log(
-                f"[GameNight] No pending game id - pending_input: {pending_input}, value: {pending_input[0].value if pending_input else 'N/A'}"
-            )
             return
         pending_val = pending_input[0].value
-        console.log(f"[GameNight] pending game id value: {pending_val}")
         game_id = pending_val  # external GUID7 id (string)
         id_to_title = {g["external_id"]: g["title"] for g in self._all_games}
         game_title = id_to_title.get(game_id, "")
-        console.log(
-            f"[GameNight] Resolved game_id={game_id} title='{game_title}', all_games count={len(self._all_games)}"
-        )
         if not game_title:
-            console.log("[GameNight] game_title empty, aborting")
             return
         self._add_selected_game(game_id, game_title)
         pending_input[0].value = ""
@@ -616,12 +598,7 @@ class GameNight(VoteMixin):
                     attendee_names = s.get("attendee_names") or []
                     attendees_html = ", ".join(attendee_names)
 
-                    is_admin = (
-                        self.current_user
-                        and self.current_user.current_user_info
-                        and "is_admin"
-                        in self.current_user.current_user_info.get("authorizations", [])
-                    )
+                    is_admin = has_authorization(self.current_user, "is_admin")
                     delete_btn = (
                         f'<button type="button" class="game-night-delete-session-btn" '
                         f'data-session-id="{session_id}">Delete</button>'
@@ -756,11 +733,7 @@ class GameNight(VoteMixin):
         req.send()
 
     def _render_discussion_comments(self, comments, container):
-        is_admin = (
-            self.current_user
-            and self.current_user.current_user_info
-            and "is_admin" in self.current_user.current_user_info.get("authorizations", [])
-        )
+        is_admin = has_authorization(self.current_user, "is_admin")
         if not comments:
             container.innerHTML = "<p class='discussion-empty'>No comments yet. Be the first to post!</p>"
             return

@@ -158,6 +158,22 @@ class DatabaseService:
             result.append({"col": col, "op": op, "val": val})
         return result
 
+    @staticmethod
+    def _pg_array_literal(elements: list) -> str:
+        """Build a PostgreSQL array literal from *elements*.
+
+        Per PostgreSQL array-literal rules every element is wrapped in double
+        quotes, with backslash and double-quote escaped inside — otherwise an
+        element containing a comma, brace, quote or whitespace would silently
+        split into (or corrupt) multiple elements.
+        """
+
+        def quote(element) -> str:
+            escaped = str(element).replace("\\", "\\\\").replace('"', '\\"')
+            return f'"{escaped}"'
+
+        return "{" + ",".join(quote(e) for e in elements) + "}"
+
     def _sql_value_expr(self, col: str, v, col_types: dict) -> str:
         """Return an inlined SQL expression that evaluates to v cast to col's type."""
         if v is None:
@@ -169,7 +185,7 @@ class DatabaseService:
                 elements = v
             else:
                 elements = json.loads(v)
-            pg_array_literal = "{" + ",".join(str(e) for e in elements) + "}"
+            pg_array_literal = self._pg_array_literal(elements)
             encoded = base64.b64encode(pg_array_literal.encode()).decode()
             return f"convert_from(decode('{encoded}', 'base64'), 'UTF8')::{cast}"
         encoded = base64.b64encode(str(v).encode()).decode()
@@ -215,7 +231,12 @@ class DatabaseService:
             filter_criteria: Optional list of filter conditions. Each condition is a dict
                 with keys 'col' (column name), 'op' (comparison operator), and 'val'
                 (the value to compare against). Column names and operators are validated
-                against a whitelist; values are always bound as query parameters.
+                against a whitelist.  Values are NOT bound as query parameters: they are
+                inlined into the SQL as base64 round-trips —
+                ``convert_from(decode('<b64>', 'base64'), 'UTF8')`` cast to the column's
+                type (see _sql_value_expr).  The base64 payload cannot break out of the
+                string literal, so this is injection-safe, but the values are not
+                parameterized.
                 Example: [{"col": "email", "op": "=", "val": "user@example.com"}]
             columns: Optional list of column names to retrieve (defaults to all columns)
             sort_by: Optional column name to sort by
