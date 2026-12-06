@@ -6,6 +6,7 @@ from browser.local_storage import storage
 
 from config import BASE_URL
 from game_card import GameCard
+from utils import group_suffix, show_inline_notification
 from vote_mixin import VoteMixin
 
 SORT_OPTIONS = [
@@ -39,27 +40,68 @@ class GamesGrid(VoteMixin):
         document["games-search-input"].bind("input", self._handle_search_input)
 
     def show_notification(self, message, message_type="success", duration=4000):
-        """Display an inline notification message
+        """Display an inline notification in #games-grid-message."""
+        show_inline_notification("games-grid-message", message, message_type, duration)
 
-        Args:
-            message: The message to display
-            message_type: Type of message ('success', 'error')
-            duration: How long to show the message in milliseconds
-        """
-        message_div = document["games-grid-message"]
-        if not message_div:
+    def _build_games_url(self, offset: int) -> str:
+        """Build the games-list request URL (pagination, sort, search, group)."""
+        url = f"{BASE_URL}/api/v1/game?limit={self.games_per_page}&offset={offset}"
+        if self.sort_list:
+            sort_by = ",".join(s["field"] for s in self.sort_list)
+            sort_order = ",".join(s["order"] for s in self.sort_list)
+            url += f"&sort_by={sort_by}&sort_order={sort_order}"
+        if self.search_query:
+            url += f"&search={urllib.parse.quote(self.search_query)}"
+        # Scope the library to the nav-selected game group (owners who are
+        # members of that group); persisted by the nav group switcher.
+        url += group_suffix()
+        return url
+
+    def _render_games_page(
+        self, games, total, offset, page, pagination_div_top, pagination_div_bottom
+    ):
+        """Render one page of games: count text, cards, event bindings, pagination."""
+        games_grid = document["games-grid"]
+        games_count = document["games-count-text"]
+
+        # Update count
+        start = offset + 1 if games else 0
+        end = offset + len(games)
+        games_count.text = f"Showing {start}-{end} of {total} games"
+
+        if not games:
+            games_grid.innerHTML = "<p>No games found in the library yet.</p>"
+            pagination_div_top.innerHTML = ""
+            pagination_div_bottom.innerHTML = ""
             return
 
-        # Set message and styling
-        message_div.text = message
-        message_div.className = f"message {message_type}"
+        # Create game cards
+        cards_html = ""
+        for game in games:
+            game_card = GameCard(game, self.current_user)
+            cards_html += game_card.render()
+        games_grid.innerHTML = cards_html
 
-        # Auto-hide after duration
-        def hide_message():
-            message_div.text = ""
-            message_div.className = "message"
+        # Bind card flip click events
+        for card in document.select(".game-card"):
+            card.bind("click", self.handle_card_flip)
 
-        timer.set_timeout(hide_message, duration)
+        # Bind delete button click events
+        for delete_btn in document.select(".game-card-delete-btn"):
+            delete_btn.bind("click", self.delete_game)
+
+        # Bind vote button click events
+        for vote_btn in document.select(".game-card-next-play-vote-btn"):
+            vote_btn.bind("click", self.toggle_vote)
+
+        # Bind favorite button click events
+        for fav_btn in document.select(".game-card-favorite-btn"):
+            fav_btn.bind("click", self.toggle_favorite)
+
+        # Create pagination
+        total_pages = (total + self.games_per_page - 1) // self.games_per_page
+        self.render_pagination(total_pages, page, pagination_div_top)
+        self.render_pagination(total_pages, page, pagination_div_bottom)
 
     def load_games(self, page: int = 1, scroll_to_top: bool = True):
         """Fetch and display games from backend
@@ -75,7 +117,6 @@ class GamesGrid(VoteMixin):
 
         def on_complete(req):
             games_grid = document["games-grid"]
-            games_count = document["games-count-text"]
             pagination_div_top = document["games-pagination-top"]
             pagination_div_bottom = document["games-pagination-bottom"]
 
@@ -84,46 +125,12 @@ class GamesGrid(VoteMixin):
                 games = response.get("games", [])
                 total = response.get("total", 0)
 
-                # Update count
-                start = offset + 1 if games else 0
-                end = offset + len(games)
-                games_count.text = f"Showing {start}-{end} of {total} games"
-
                 if not games:
-                    games_grid.innerHTML = "<p>No games found in the library yet.</p>"
-                    pagination_div_top.innerHTML = ""
-                    pagination_div_bottom.innerHTML = ""
+                    self._render_games_page(
+                        games, total, offset, page,
+                        pagination_div_top, pagination_div_bottom,
+                    )
                     return
-
-                def render_games():
-                    # Create game cards
-                    cards_html = ""
-                    for game in games:
-                        game_card = GameCard(game, self.current_user)
-                        cards_html += game_card.render()
-
-                    games_grid.innerHTML = cards_html
-
-                    # Bind card flip click events
-                    for card in document.select(".game-card"):
-                        card.bind("click", self.handle_card_flip)
-
-                    # Bind delete button click events
-                    for delete_btn in document.select(".game-card-delete-btn"):
-                        delete_btn.bind("click", self.delete_game)
-
-                    # Bind vote button click events
-                    for vote_btn in document.select(".game-card-next-play-vote-btn"):
-                        vote_btn.bind("click", self.toggle_vote)
-
-                    # Bind favorite button click events
-                    for fav_btn in document.select(".game-card-favorite-btn"):
-                        fav_btn.bind("click", self.toggle_favorite)
-
-                    # Create pagination
-                    total_pages = (total + self.games_per_page - 1) // self.games_per_page
-                    self.render_pagination(total_pages, page, pagination_div_top)
-                    self.render_pagination(total_pages, page, pagination_div_bottom)
 
                 def on_vote_counts_complete(counts_req):
                     # Augment games with live next-play vote counts before rendering
@@ -135,17 +142,18 @@ class GamesGrid(VoteMixin):
                         for game in games:
                             game["next_play_vote_count"] = int(counts.get(str(game["external_id"]), 0))
                     # On failure, fall back to whatever the games response contained
-                    render_games()
+                    self._render_games_page(
+                        games, total, offset, page,
+                        pagination_div_top, pagination_div_bottom,
+                    )
 
                 # Fetch live vote counts for this page's games, then render
                 game_ids = ",".join(str(game["external_id"]) for game in games)
-                gid = storage.get("game_group_id", "")
-                group_suffix = f"&game_group_id={gid}" if gid else ""
                 counts_req = ajax.Ajax()
                 counts_req.bind("complete", on_vote_counts_complete)
                 counts_req.open(
                     "GET",
-                    f"{BASE_URL}/api/v1/game-night/vote-counts?game_ids={game_ids}{group_suffix}",
+                    f"{BASE_URL}/api/v1/game-night/vote-counts?game_ids={game_ids}{group_suffix()}",
                     True,
                 )
                 counts_req.set_header(
@@ -167,23 +175,9 @@ class GamesGrid(VoteMixin):
         games_grid = document["games-grid"]
         games_grid.innerHTML = "<p>Loading games...</p>"
 
-        # Build URL with parameters
-        url = f"{BASE_URL}/api/v1/game?limit={self.games_per_page}&offset={offset}"
-        if self.sort_list:
-            sort_by = ",".join(s["field"] for s in self.sort_list)
-            sort_order = ",".join(s["order"] for s in self.sort_list)
-            url += f"&sort_by={sort_by}&sort_order={sort_order}"
-        if self.search_query:
-            url += f"&search={urllib.parse.quote(self.search_query)}"
-        # Scope the library to the nav-selected game group (owners who are
-        # members of that group); persisted by the nav group switcher.
-        gid = storage.get("game_group_id", "")
-        if gid:
-            url += f"&game_group_id={gid}"
-
         req = ajax.Ajax()
         req.bind("complete", on_complete)
-        req.open("GET", url, True)
+        req.open("GET", self._build_games_url(offset), True)
         req.set_header(
             "Authorization", f"Bearer {storage.get('auth_token','')}"
         )

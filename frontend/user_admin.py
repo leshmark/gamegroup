@@ -4,6 +4,7 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
+from utils import has_authorization, show_inline_notification
 
 
 class UserAdmin:
@@ -26,31 +27,11 @@ class UserAdmin:
 
     def has_authorization(self, permission):
         """Check if the signed-in user has a specific authorization"""
-        info = self.current_user.current_user_info if self.current_user else None
-        return bool(info) and permission in info.get("authorizations", [])
+        return has_authorization(self.current_user, permission)
 
     def show_notification(self, message, message_type="success", duration=4000):
-        """Display an inline notification message
-
-        Args:
-            message: The message to display
-            message_type: Type of message ('success', 'error')
-            duration: How long to show the message in milliseconds
-        """
-        message_div = document["admin-message"]
-        if not message_div:
-            return
-
-        # Set message and styling
-        message_div.text = message
-        message_div.className = f"message {message_type}"
-
-        # Auto-hide after duration
-        def hide_message():
-            message_div.text = ""
-            message_div.className = "message"
-
-        timer.set_timeout(hide_message, duration)
+        """Display an inline notification in #admin-message."""
+        show_inline_notification("admin-message", message, message_type, duration)
 
     def show_add_user_form(self):
         """Display the add user form"""
@@ -389,6 +370,157 @@ class UserAdmin:
         )
         req.send(json.dumps(user_data))
 
+    def _render_users_table(self, users):
+        """Build the users-table HTML (rows, auth badges, action buttons)."""
+        # Create table
+        table_html = """
+        <table class="users-table">
+            <thead>
+                <tr>
+                    <th><input type="checkbox" id="select-all-users" /></th>
+                    <th>Username</th>
+                    <th>Email</th>
+                    <th>Authorizations</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+        """
+
+        # Keep the table (and the action buttons below it) even when
+        # empty, so a brand-new group can still be populated.
+        if not users:
+            empty_message = (
+                "No users in this game group."
+                if self.current_group_id
+                else "No users found."
+            )
+            table_html += (
+                f'<tr><td colspan="5">{empty_message}</td></tr>'
+            )
+
+        for user in users:
+            # Parse authorizations
+            auth_html = ""
+            if user.get("authorizations"):
+                auths = user["authorizations"].split(",")
+                for auth in auths:
+                    auth_class = ""
+                    if "admin" in auth.lower():
+                        auth_class = "admin"
+                    elif "contributor" in auth.lower():
+                        auth_class = "contributor"
+                    elif "viewer" in auth.lower():
+                        auth_class = "viewer"
+                    auth_html += f'<span class="user-auth-badge {auth_class}">{auth.strip()}</span>'
+            else:
+                auth_html = '<span style="color: #95a5a6;">None</span>'
+
+            # Format date
+            created_at = user.get("created_at", "Unknown")
+            if created_at and created_at != "Unknown":
+                # Parse ISO date and format it
+                try:
+                    date_parts = created_at.split("T")[0]
+                    created_at = date_parts
+                except Exception:  # noqa: BLE001, S110
+                    pass
+
+            # Store authorizations in data attributes
+            authorizations = user.get("authorizations", "")
+
+            table_html += f"""
+                <tr>
+                    <td><input type="checkbox" class="user-select-checkbox" data-email="{user.get("email", "")}" data-username="{user.get("username", "")}" data-authorizations="{authorizations}" /></td>
+                    <td>{user.get("username", "")}</td>
+                    <td>{user.get("email", "")}</td>
+                    <td>{auth_html}</td>
+                    <td>{created_at}</td>
+                </tr>
+            """
+
+        membership_buttons = ""
+        if self.current_group_id and self.has_authorization(
+            "is_groups_admin"
+        ):
+            membership_buttons = """
+            <button id="add-existing-user-btn" class="submit-btn">Add Existing User to Group</button>
+            <button id="remove-from-group-btn" class="submit-btn">Remove Selected from Group</button>
+"""
+        table_html += """
+            </tbody>
+        </table>
+        <div class="user-actions">""" + membership_buttons + """
+            <button id="add-user-btn" class="submit-btn">Add User</button>
+            <button id="delete-selected-users-btn" class="submit-btn">Delete Selected</button>
+            <button id="update-auth-btn" class="submit-btn">Update Authorizations</button>
+            <button id="get-magic-link-btn" class="submit-btn">Get Login Link</button>
+        </div>
+        """
+        return table_html
+
+    def _bind_users_table_events(self):
+        """Wire up the checkboxes and action buttons in the rendered users table."""
+
+        def toggle_all(event):
+            """Toggle all user checkboxes"""
+            checkboxes = document.select(".user-select-checkbox")
+            for checkbox in checkboxes:
+                checkbox.checked = event.target.checked
+
+        def update_select_all():
+            """Update select-all checkbox state based on individual selections"""
+            checkboxes = document.select(".user-select-checkbox")
+            select_all = document["select-all-users"]
+            if checkboxes:
+                total = len(checkboxes)
+                checked = sum(1 for cb in checkboxes if cb.checked)
+                select_all.checked = checked == total
+                select_all.indeterminate = 0 < checked < total
+
+        # Bind select-all checkbox
+        select_all_checkbox = document["select-all-users"]
+        if select_all_checkbox:
+            select_all_checkbox.bind("change", toggle_all)
+
+        # Bind individual checkboxes
+        user_checkboxes = document.select(".user-select-checkbox")
+        for checkbox in user_checkboxes:
+            checkbox.bind("change", lambda e: update_select_all())
+
+        # Bind action buttons
+        add_btn = document["add-user-btn"]
+        if add_btn:
+            add_btn.bind("click", lambda e: self.show_add_user_form())
+
+        delete_btn = document["delete-selected-users-btn"]
+        if delete_btn:
+            delete_btn.bind("click", lambda e: self.delete_selected_users())
+
+        update_auth_btn = document["update-auth-btn"]
+        if update_auth_btn:
+            update_auth_btn.bind(
+                "click", lambda e: self.show_update_auth_form()
+            )
+
+        get_magic_link_btn = document["get-magic-link-btn"]
+        if get_magic_link_btn:
+            get_magic_link_btn.bind(
+                "click", lambda e: self.request_magic_link()
+            )
+
+        add_existing_btn = document["add-existing-user-btn"]
+        if add_existing_btn:
+            add_existing_btn.bind(
+                "click", lambda e: self.show_add_existing_user_form()
+            )
+
+        remove_from_group_btn = document["remove-from-group-btn"]
+        if remove_from_group_btn:
+            remove_from_group_btn.bind(
+                "click", lambda e: self.remove_selected_from_group()
+            )
+
     def load_users(self):
         """Fetch and display all users from backend"""
 
@@ -398,154 +530,8 @@ class UserAdmin:
                 response = json.loads(req.text)
                 users = response.get("users", [])
                 self.current_users = users
-
-                # Create table
-                table_html = """
-                <table class="users-table">
-                    <thead>
-                        <tr>
-                            <th><input type="checkbox" id="select-all-users" /></th>
-                            <th>Username</th>
-                            <th>Email</th>
-                            <th>Authorizations</th>
-                            <th>Created</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                """
-
-                # Keep the table (and the action buttons below it) even when
-                # empty, so a brand-new group can still be populated.
-                if not users:
-                    empty_message = (
-                        "No users in this game group."
-                        if self.current_group_id
-                        else "No users found."
-                    )
-                    table_html += (
-                        f'<tr><td colspan="5">{empty_message}</td></tr>'
-                    )
-
-                for user in users:
-                    # Parse authorizations
-                    auth_html = ""
-                    if user.get("authorizations"):
-                        auths = user["authorizations"].split(",")
-                        for auth in auths:
-                            auth_class = ""
-                            if "admin" in auth.lower():
-                                auth_class = "admin"
-                            elif "contributor" in auth.lower():
-                                auth_class = "contributor"
-                            elif "viewer" in auth.lower():
-                                auth_class = "viewer"
-                            auth_html += f'<span class="user-auth-badge {auth_class}">{auth.strip()}</span>'
-                    else:
-                        auth_html = '<span style="color: #95a5a6;">None</span>'
-
-                    # Format date
-                    created_at = user.get("created_at", "Unknown")
-                    if created_at and created_at != "Unknown":
-                        # Parse ISO date and format it
-                        try:
-                            date_parts = created_at.split("T")[0]
-                            created_at = date_parts
-                        except Exception:  # noqa: BLE001, S110
-                            pass
-
-                    # Store authorizations in data attributes
-                    authorizations = user.get("authorizations", "")
-
-                    table_html += f"""
-                        <tr>
-                            <td><input type="checkbox" class="user-select-checkbox" data-email="{user.get("email", "")}" data-username="{user.get("username", "")}" data-authorizations="{authorizations}" /></td>
-                            <td>{user.get("username", "")}</td>
-                            <td>{user.get("email", "")}</td>
-                            <td>{auth_html}</td>
-                            <td>{created_at}</td>
-                        </tr>
-                    """
-
-                membership_buttons = ""
-                if self.current_group_id and self.has_authorization(
-                    "is_groups_admin"
-                ):
-                    membership_buttons = """
-                    <button id="add-existing-user-btn" class="submit-btn">Add Existing User to Group</button>
-                    <button id="remove-from-group-btn" class="submit-btn">Remove Selected from Group</button>
-"""
-                table_html += """
-                    </tbody>
-                </table>
-                <div class="user-actions">""" + membership_buttons + """
-                    <button id="add-user-btn" class="submit-btn">Add User</button>
-                    <button id="delete-selected-users-btn" class="submit-btn">Delete Selected</button>
-                    <button id="update-auth-btn" class="submit-btn">Update Authorizations</button>
-                    <button id="get-magic-link-btn" class="submit-btn">Get Login Link</button>
-                </div>
-                """
-
-                users_container.innerHTML = table_html
-
-                # Add event listeners for checkboxes
-                def toggle_all(event):
-                    """Toggle all user checkboxes"""
-                    checkboxes = document.select(".user-select-checkbox")
-                    for checkbox in checkboxes:
-                        checkbox.checked = event.target.checked
-
-                def update_select_all():
-                    """Update select-all checkbox state based on individual selections"""
-                    checkboxes = document.select(".user-select-checkbox")
-                    select_all = document["select-all-users"]
-                    if checkboxes:
-                        total = len(checkboxes)
-                        checked = sum(1 for cb in checkboxes if cb.checked)
-                        select_all.checked = checked == total
-                        select_all.indeterminate = 0 < checked < total
-
-                # Bind select-all checkbox
-                select_all_checkbox = document["select-all-users"]
-                if select_all_checkbox:
-                    select_all_checkbox.bind("change", toggle_all)
-
-                # Bind individual checkboxes
-                user_checkboxes = document.select(".user-select-checkbox")
-                for checkbox in user_checkboxes:
-                    checkbox.bind("change", lambda e: update_select_all())
-
-                # Bind action buttons
-                add_btn = document["add-user-btn"]
-                if add_btn:
-                    add_btn.bind("click", lambda e: self.show_add_user_form())
-
-                delete_btn = document["delete-selected-users-btn"]
-                if delete_btn:
-                    delete_btn.bind("click", lambda e: self.delete_selected_users())
-
-                update_auth_btn = document["update-auth-btn"]
-                if update_auth_btn:
-                    update_auth_btn.bind(
-                        "click", lambda e: self.show_update_auth_form()
-                    )
-
-                get_magic_link_btn = document["get-magic-link-btn"]
-                if get_magic_link_btn:
-                    get_magic_link_btn.bind(
-                        "click", lambda e: self.request_magic_link()
-                    )
-
-                add_existing_btn = document["add-existing-user-btn"]
-                if add_existing_btn:
-                    add_existing_btn.bind(
-                        "click", lambda e: self.show_add_existing_user_form()
-                    )
-
-                remove_from_group_btn = document["remove-from-group-btn"]
-                if remove_from_group_btn:
-                    remove_from_group_btn.bind(
-                        "click", lambda e: self.remove_selected_from_group()
-                    )
+                users_container.innerHTML = self._render_users_table(users)
+                self._bind_users_table_events()
             elif req.status == 403:
                 users_container.innerHTML = "<p style='color: #e74c3c;'>Access denied. Admin privileges required.</p>"
             else:

@@ -4,6 +4,7 @@ from browser import ajax, window
 from browser.local_storage import storage
 
 from config import BASE_URL
+from utils import group_suffix
 
 
 class VoteMixin:
@@ -25,8 +26,7 @@ class VoteMixin:
     def _group_suffix(self, sep="&"):
         """Query-string suffix scoping a vote request to the nav-selected game
         group (persisted in localStorage by the nav group switcher)."""
-        gid = storage.get("game_group_id", "")
-        return f"{sep}game_group_id={gid}" if gid else ""
+        return group_suffix(sep)
 
     def toggle_vote(self, event):
         """Handle next play vote toggle"""
