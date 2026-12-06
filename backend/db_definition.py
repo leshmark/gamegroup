@@ -22,17 +22,17 @@ class DatabaseDefinition:
         self.logger.info("Initializing database schema...")
         self.create_auth_links_table()
         self.create_users_table()
-        self.Initialize_users_table()
+        self.initialize_users_table()
         self.create_games_table()
         self.create_games_json_table()
         # Game groups: the seeded Default group's external id is needed to seed
         # the default memberships below.
         self.create_game_groups_table()
-        self.Initialize_game_groups_table()
+        self.initialize_game_groups_table()
         self.seed_default_group_image()
         self.create_game_group_users_table()
         default_group_external_id = self.get_default_game_group_external_id()
-        self.Initialize_game_group_users_table(default_group_external_id)
+        self.initialize_game_group_users_table(default_group_external_id)
         self.create_game_votes_table()
         self.create_game_night_sessions_table()
         self.create_game_night_comments_table()
@@ -168,12 +168,12 @@ class DatabaseDefinition:
         finally:
             conn.close()
 
-    def Initialize_users_table(self):
+    def initialize_users_table(self):
         """Initialize the users table with default users.
 
         Authorizations are not seeded here — they live on the
         ``game_group_users`` membership row (see
-        Initialize_game_group_users_table).
+        initialize_game_group_users_table).
         """
         # Format: List of tuples (key_fields, update_fields)
         # key_fields are used to find existing records (email is unique)
@@ -307,7 +307,7 @@ class DatabaseDefinition:
         integer ``id`` was removed (see
         migrations/2026-12-03-external-ids-only.sql).  There is deliberately
         no ``is_default`` flag: the Default
-        group is just a row seeded by name (see Initialize_game_groups_table),
+        group is just a row seeded by name (see initialize_game_groups_table),
         and ``UNIQUE(name)`` makes that seed an idempotent upsert.
 
         ``image`` holds the uploaded logo bytes (BYTEA);
@@ -342,10 +342,10 @@ class DatabaseDefinition:
         finally:
             conn.close()
 
-    def Initialize_game_groups_table(self):
+    def initialize_game_groups_table(self):
         """Seed the game_groups table with the Default group.
 
-        Mirrors Initialize_users_table(): the group is looked up by its UNIQUE
+        Mirrors initialize_users_table(): the group is looked up by its UNIQUE
         ``name``, so re-running initialize() never creates a duplicate.  The
         Default group is the deterministic home for votes, sessions and
         comments inserted without an explicit group (the REST layer resolves
@@ -372,7 +372,7 @@ class DatabaseDefinition:
         """Return the external (GUID7) id of the Default game group.
 
         Must be called after create_game_groups_table() +
-        Initialize_game_groups_table(); Initialize_game_group_users_table()
+        initialize_game_groups_table(); initialize_game_group_users_table()
         needs the id to seed the Default-group memberships.
         """
         conn = self.db_service.get_connection()
@@ -386,7 +386,7 @@ class DatabaseDefinition:
                 if not row:
                     raise RuntimeError(
                         "Default game group is missing; "
-                        "Initialize_game_groups_table() must run first"
+                        "initialize_game_groups_table() must run first"
                     )
                 return row[0]
         finally:
@@ -472,14 +472,14 @@ class DatabaseDefinition:
         finally:
             conn.close()
 
-    def Initialize_game_group_users_table(self, default_group_external_id: str):
+    def initialize_game_group_users_table(self, default_group_external_id: str):
         """Seed Default-group memberships (with authorizations) for the default
-        users, mirroring Initialize_users_table().
+        users, mirroring initialize_users_table().
 
         Rows are looked up by the composite PK
         ``(game_group_external_id, user_email)``, so re-running initialize()
         never creates a duplicate.  Seeding the authorizations here on every
-        startup mirrors what Initialize_users_table used to do with
+        startup mirrors what initialize_users_table used to do with
         ``users.authorizations``.
         """
         memberships = [
