@@ -5,25 +5,8 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from game_card import _rulespal_url
+from utils import rulespal_url
 from vote_mixin import VoteMixin
-
-
-def _utc_string_to_local(dt_string):
-    """Convert a UTC ISO-8601 timestamp string from the backend into a naive
-    datetime in the browser's local timezone, for display purposes."""
-    dt_utc = datetime.fromisoformat(str(dt_string))
-    if dt_utc.tzinfo is None:
-        dt_utc = dt_utc.replace(tzinfo=UTC)
-    js_date = window.Date.new(dt_utc.timestamp() * 1000)
-    offset_minutes = js_date.getTimezoneOffset()
-    return dt_utc.replace(tzinfo=None) - timedelta(minutes=offset_minutes)
-
-
-def _local_input_to_utc_iso(local_value):
-    """Convert a <input type="datetime-local"> value (local wall-clock, no
-    offset) into a UTC ISO-8601 string suitable for sending to the backend."""
-    return str(window.Date.new(local_value).toISOString())
 
 
 class GameNight(VoteMixin):
@@ -36,6 +19,23 @@ class GameNight(VoteMixin):
         self._current_page = 1
         self._all_games = []  # populated when section is shown
         self._group_members = []  # populated when section is shown (attendee picker)
+
+    @staticmethod
+    def _utc_string_to_local(dt_string):
+        """Convert a UTC ISO-8601 timestamp string from the backend into a naive
+        datetime in the browser's local timezone, for display purposes."""
+        dt_utc = datetime.fromisoformat(str(dt_string))
+        if dt_utc.tzinfo is None:
+            dt_utc = dt_utc.replace(tzinfo=UTC)
+        js_date = window.Date.new(dt_utc.timestamp() * 1000)
+        offset_minutes = js_date.getTimezoneOffset()
+        return dt_utc.replace(tzinfo=None) - timedelta(minutes=offset_minutes)
+
+    @staticmethod
+    def _local_input_to_utc_iso(local_value):
+        """Convert a <input type="datetime-local"> value (local wall-clock, no
+        offset) into a UTC ISO-8601 string suitable for sending to the backend."""
+        return str(window.Date.new(local_value).toISOString())
 
     def _next_tuesday_6pm(self):
         """Return the next Tuesday at 18:00 as a datetime string for an input[type=datetime-local].
@@ -122,7 +122,7 @@ class GameNight(VoteMixin):
                 rows = ""
                 for g in games:
                     bgg_link = g.get("bgg_link") or ""
-                    rulespal_link = g.get("rules_link") or _rulespal_url(
+                    rulespal_link = g.get("rules_link") or rulespal_url(
                         g.get("title", "")
                     )
                     rules_link_html = (
@@ -522,7 +522,7 @@ class GameNight(VoteMixin):
             return
 
         payload = {
-            "session_date": _local_input_to_utc_iso(session_date_el[0].value),
+            "session_date": self._local_input_to_utc_iso(session_date_el[0].value),
             "location": location_el[0].value if location_el else "",
             "games_played": [g["id"] for g in self._get_selected_games()],
             "notes": notes_el[0].value if notes_el else "",
@@ -597,7 +597,7 @@ class GameNight(VoteMixin):
                     session_date = s.get("session_date", "")
                     if session_date:
                         try:
-                            dt = _utc_string_to_local(session_date)
+                            dt = self._utc_string_to_local(session_date)
                             hour12 = int(dt.strftime("%I"))  # 1-12, no leading zero
                             session_date = f"{dt.strftime('%B')} {dt.day}, {dt.year} at {hour12}:{dt.strftime('%M')} {dt.strftime('%p')}"
                         except Exception:  # noqa: BLE001, S110
@@ -772,7 +772,7 @@ class GameNight(VoteMixin):
             created_at = c.get("created_at", "")
             if created_at:
                 try:
-                    dt = _utc_string_to_local(created_at)
+                    dt = self._utc_string_to_local(created_at)
                     created_at = f"{dt.strftime('%b')} {dt.day}, {dt.year} {dt.strftime('%H:%M')}"
                 except Exception:  # noqa: BLE001, S110
                     pass
