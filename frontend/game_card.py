@@ -1,23 +1,6 @@
 import json
 
-
-def _rulespal_url(title):
-    """Build a rulespal.com rulebook URL from a game title.
-
-    The slug is the lowercased title with runs of non-alphanumeric characters
-    collapsed into single hyphens, e.g. "The Quest for El Dorado" becomes
-    https://www.rulespal.com/the-quest-for-el-dorado/rulebook
-    """
-    slug_chars = []
-    for ch in str(title).lower():
-        slug_chars.append(ch if ch.isalnum() else "-")
-    slug = "".join(slug_chars)
-    while "--" in slug:
-        slug = slug.replace("--", "-")
-    slug = slug.strip("-")
-    if not slug:
-        return ""
-    return f"https://www.rulespal.com/{slug}/rulebook"
+from utils import rulespal_url
 
 
 class GameCard:
@@ -92,13 +75,13 @@ class GameCard:
 
         # Handle rulespal rulebook link (stored column first, else derived from title)
         rules_link_html = ""
-        rulespal_url = self.game.get("rules_link") or _rulespal_url(
+        rulespal_link = self.game.get("rules_link") or rulespal_url(
             self.game.get("title", "")
         )
-        if rulespal_url:
+        if rulespal_link:
             rules_link_html = (
                 '<div class="game-card-rules-link">'
-                f'<a href="{rulespal_url}" target="_blank" rel="noopener noreferrer">'
+                f'<a href="{rulespal_link}" target="_blank" rel="noopener noreferrer">'
                 "View Rules</a>"
                 "</div>"
             )

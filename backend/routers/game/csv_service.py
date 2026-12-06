@@ -3,14 +3,15 @@ import io
 from typing import Dict, List
 from fastapi import HTTPException, UploadFile
 from database_service import DatabaseService
-from .helpers import replace_games_users_role, add_games_users_contributor
+from .game_service import GameDataService
 
 
 class CSVService:
     """Handles bulk game uploads via CSV files"""
 
-    def __init__(self, db_service: DatabaseService):
+    def __init__(self, db_service: DatabaseService, game_service: GameDataService):
         self.db_service = db_service
+        self.game_service = game_service
         self.required_columns = ["title", "owner", "min_players", "max_players"]
 
     async def process_csv_upload(
@@ -94,11 +95,11 @@ class CSVService:
 
                 game_id = successful_ids[0]
                 if row.get("owner"):
-                    replace_games_users_role(
-                        self.db_service, game_id, "owner", [row["owner"]]
+                    self.game_service.replace_games_users_role(
+                        game_id, "owner", [row["owner"]]
                     )
-                add_games_users_contributor(
-                    self.db_service, game_id, contributor_email
+                self.game_service.add_games_users_contributor(
+                    game_id, contributor_email
                 )
                 games_added += 1
 

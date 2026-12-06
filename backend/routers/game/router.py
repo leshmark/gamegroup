@@ -7,12 +7,7 @@ import logging
 import io
 
 from .models import GameCreate, AddGameByBGGLink, VoteRequest
-from .helpers import (
-    upsert_game_to_db,
-    replace_games_users_role,
-    add_games_users_contributor,
-    delete_game_dependencies,
-)
+from .game_service import GameDataService
 from .bgg_scraper import BGGScraper
 from .csv_service import CSVService
 from .vote_service import VoteService
@@ -28,7 +23,8 @@ class GameRouter:
         self.db_service = DatabaseService()
         self.auth_dependencies = AuthDependencies()
         self.bgg_scraper = BGGScraper()
-        self.csv_service = CSVService(self.db_service)
+        self.game_service = GameDataService(self.db_service)
+        self.csv_service = CSVService(self.db_service, self.game_service)
         self.vote_service = VoteService(self.db_service)
         self.group_id_validator = GroupIdValidator(self.db_service)
         self.router = self._build_router()
@@ -218,8 +214,7 @@ class GameRouter:
             )
 
             if data_fields:
-                game_id = upsert_game_to_db(
-                    db_service=self.db_service,
+                game_id = self.game_service.upsert_game(
                     key_fields=key_fields,
                     data_fields=data_fields,
                     error_message="Failed to add/update game"
@@ -249,14 +244,16 @@ class GameRouter:
                 game_id = existing[0]["external_id"]
 
             if game.owner is not None:
-                replace_games_users_role(
-                    self.db_service, game_id, "owner", [game.owner]
+                self.game_service.replace_games_users_role(
+                    game_id, "owner", [game.owner]
                 )
             if game.favorited_by is not None:
-                replace_games_users_role(
-                    self.db_service, game_id, "favorite", game.favorited_by
+                self.game_service.replace_games_users_role(
+                    game_id, "favorite", game.favorited_by
                 )
-            add_games_users_contributor(self.db_service, game_id, current_user["email"])
+            self.game_service.add_games_users_contributor(
+                game_id, current_user["email"]
+            )
 
             return {"message": "Game added/updated successfully", "game_id": game_id}
         except HTTPException:
@@ -317,8 +314,7 @@ class GameRouter:
             else:
                 logger.info(f"Stored JSON data with ID: {json_ids[0]}")
 
-            game_id = upsert_game_to_db(
-                db_service=self.db_service,
+            game_id = self.game_service.upsert_game(
                 key_fields={"bgg_link": game_info['bgg_link']},
                 data_fields={
                     "title": game_info['title'],
@@ -333,8 +329,10 @@ class GameRouter:
             )
 
             # User links live in games_users now: owner row + contributor row.
-            replace_games_users_role(self.db_service, game_id, "owner", [request.owner])
-            add_games_users_contributor(self.db_service, game_id, current_user["email"])
+            self.game_service.replace_games_users_role(game_id, "owner", [request.owner])
+            self.game_service.add_games_users_contributor(
+                game_id, current_user["email"]
+            )
 
             logger.info(f"Successfully added/updated game '{game_info['title']}' with ID: {game_id}")
 
@@ -420,7 +418,7 @@ class GameRouter:
 
             # No FK cascade anymore (all relationships are soft links), so the
             # dependent game_votes / games_users rows are removed in code.
-            delete_game_dependencies(self.db_service, game_id)
+            self.game_service.delete_game_dependencies(game_id)
 
             return {"message": "Game deleted successfully", "game_id": game_id}
         except HTTPException:
