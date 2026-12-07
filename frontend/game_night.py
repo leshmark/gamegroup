@@ -191,8 +191,11 @@ class GameNight(VoteMixin):
         req.send()
 
     def on_votes_changed(self):
-        """Refresh the voters line after a vote toggle succeeds (VoteMixin hook)."""
+        """Refresh the voters line and the requested-games table after a vote
+        toggle succeeds (VoteMixin hook) — counts and table ordering change
+        with every vote, cast from a row button or the quick-vote button."""
         self._load_voters()
+        self._load_requested_games()
 
     # ------------------------------------------------------------------ #
     # Quick vote – dropdown + toggle button below the Requested Games     #
