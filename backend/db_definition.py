@@ -168,21 +168,80 @@ class DatabaseDefinition:
         finally:
             conn.close()
 
+    # Authorizations an INITIAL_USERS entry may grant; anything else is
+    # ignored with a warning so a typo in the env can't invent a role.
+    _SEEDABLE_AUTHORIZATIONS = (
+        "is_viewer",
+        "is_contributor",
+        "is_admin",
+        "is_groups_admin",
+    )
+
+    def _parse_initial_users(self):
+        """Parse the ``INITIAL_USERS`` env var into seed entries.
+
+        Format: ``email:username:role,role;email:username:role`` — entries are
+        separated by ``;`` and each entry's three colon-separated parts are
+        email, username, and a comma-separated authorization list (joined back
+        with ``,`` because that is how ``game_group_users.authorizations`` is
+        stored and what the JWT consumes).  Malformed entries are skipped with
+        a warning; unknown role names are dropped with a warning.  Unset or
+        empty means no user seeding at all — the account list is deliberately
+        not hardcoded in the repo (see .env.example).
+        """
+        raw = os.environ.get("INITIAL_USERS", "").strip()
+        if not raw:
+            return []
+        parsed = []
+        for entry in raw.split(";"):
+            entry = entry.strip()
+            if not entry:
+                continue
+            parts = [part.strip() for part in entry.split(":")]
+            if len(parts) != 3 or not parts[0] or not parts[1]:
+                self.logger.warning(
+                    f"Ignoring malformed INITIAL_USERS entry {entry!r}; "
+                    "expected email:username:role,role"
+                )
+                continue
+            roles = [role.strip() for role in parts[2].split(",") if role.strip()]
+            unknown = [role for role in roles if role not in self._SEEDABLE_AUTHORIZATIONS]
+            if unknown:
+                self.logger.warning(
+                    f"Ignoring unknown authorizations {unknown} in "
+                    f"INITIAL_USERS entry {entry!r}"
+                )
+            roles = [role for role in roles if role in self._SEEDABLE_AUTHORIZATIONS]
+            parsed.append(
+                {
+                    "email": parts[0],
+                    "username": parts[1],
+                    "authorizations": ",".join(roles),
+                }
+            )
+        return parsed
+
     def initialize_users_table(self):
-        """Initialize the users table with default users.
+        """Seed the users table with the accounts listed in INITIAL_USERS
+        (see _parse_initial_users); with the variable unset nothing is seeded.
 
         Authorizations are not seeded here — they live on the
         ``game_group_users`` membership row (see
         initialize_game_group_users_table).
         """
+        initial_users = self._parse_initial_users()
+        if not initial_users:
+            self.logger.info("INITIAL_USERS not set; skipping user seeding")
+            return
         # Format: List of tuples (key_fields, update_fields)
         # key_fields are used to find existing records (email is unique)
         # update_fields contain the values to insert/update
         users = [
             (
-                {"email": "marklesh@yahoo.com"},  # key fields to locate record
-                {"username": "lesh"},
+                {"email": u["email"]},  # key fields to locate record
+                {"username": u["username"]},
             )
+            for u in initial_users
         ]
         successful_ids, errors = self.db_service.upsert_records("users", users)
 
@@ -473,22 +532,30 @@ class DatabaseDefinition:
             conn.close()
 
     def initialize_game_group_users_table(self, default_group_external_id: str):
-        """Seed Default-group memberships (with authorizations) for the default
-        users, mirroring initialize_users_table().
+        """Seed Default-group memberships (with authorizations) for the users
+        listed in INITIAL_USERS, mirroring initialize_users_table(); with the
+        variable unset nothing is seeded.
 
         Rows are looked up by the composite PK
         ``(game_group_external_id, user_email)``, so re-running initialize()
         never creates a duplicate.  Seeding the authorizations here on every
         startup mirrors what initialize_users_table used to do with
-        ``users.authorizations``.
+        ``users.authorizations`` — the env entry's role list is what gets
+        written, including ``is_groups_admin`` (which gates game group
+        administration, see AuthDependencies.require_groups_admin).
         """
+        initial_users = self._parse_initial_users()
+        if not initial_users:
+            self.logger.info(
+                "INITIAL_USERS not set; skipping membership seeding"
+            )
+            return
         memberships = [
             (
-                # is_groups_admin is seeded for this account only; it gates game
-                # group administration (see AuthDependencies.require_groups_admin).
-                {"game_group_external_id": default_group_external_id, "user_email": "marklesh@yahoo.com"},
-                {"authorizations": "is_contributor,is_admin,is_viewer,is_groups_admin"},
+                {"game_group_external_id": default_group_external_id, "user_email": u["email"]},
+                {"authorizations": u["authorizations"]},
             )
+            for u in initial_users
         ]
         successful_ids, errors = self.db_service.upsert_records(
             "game_group_users", memberships
