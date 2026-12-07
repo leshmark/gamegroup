@@ -44,7 +44,7 @@ DOCKER := $(shell command -v docker 2>/dev/null || echo docker)
 DOCKER_COMPOSE := $(shell if $(DOCKER) compose version >/dev/null 2>&1; then echo "$(DOCKER) compose"; elif command -v docker-compose >/dev/null 2>&1; then echo "docker-compose"; else echo "$(DOCKER) compose"; fi)
 
 .PHONY: help dev rebuild build up down restart logs logs-follow clean ps cert-dev cert-prod ruff ruff-format ruff-fix
-.PHONY: db-backup db-restore sync-dev test
+.PHONY: db-backup db-restore sync-dev test test-backend test-frontend
 
 ##@ General
 help: ## Show this help message
@@ -128,8 +128,13 @@ ruff-fix: ## Format Python code with ruff
 	$(DOCKER) run --rm -v $(PWD)/backend:/app -w /app python:3.13-slim sh -c "pip install -q ruff && ruff check --fix *.py"
 
 ##@ Testing
-test: ## Run backend unit tests (pytest) — requires the dev backend image (make build)
+test-backend: ## Run backend unit tests (pytest) — requires the dev backend image (make build)
 	$(DOCKER) run --rm -v $(PWD)/backend:/app -w /app gamegroup-dev-backend sh -c "pip install -q -r requirements-dev.txt && python -m pytest tests -q"
+
+test-frontend: ## Run Brython frontend unit tests under CPython (fake browser) — requires the dev backend image (make build)
+	$(DOCKER) run --rm -v $(PWD):/app -w /app gamegroup-dev-backend sh -c "pip install -q -r backend/requirements-dev.txt && python -m pytest frontend_tests -q"
+
+test: test-backend test-frontend ## Run both backend and frontend unit test suites
 
 ##@ TLS Certificates
 cert-dev: ## Generate self-signed certificate for local development
