@@ -8,11 +8,24 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from ..auth.auth_service import AuthService
 from ..request_helpers import extract_base_url
 from .models import (
+    AuthorizationListResponse,
     GameGroupImageUpload,
+    GameGroupListResponse,
     GameGroupMemberRequest,
     GameGroupUpsert,
+    GroupDeleteResponse,
+    GroupImageUploadResponse,
+    GroupMemberAddResponse,
+    GroupMemberRemoveResponse,
+    GroupUpsertResponse,
+    GroupUserListResponse,
     MagicLinkRequest,
+    MagicLinkResponse,
+    UserDeleteResponse,
+    UserListResponse,
     UserUpsert,
+    UserUpsertResponse,
+    VoteHistoryResponse,
 )
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
@@ -48,12 +61,12 @@ class AdminRouter:
             self.auth_dependencies._get_require_groups_admin_dependency()
         )
 
-        @router.get("/authorization")
+        @router.get("/authorization", response_model=AuthorizationListResponse)
         def get_authorizations(current_user: dict = Depends(require_admin)):
             """Get a list of all available authorizations/roles in the system (admin access required)"""
             return self._get_authorizations(current_user)
 
-        @router.get("/vote-history")
+        @router.get("/vote-history", response_model=VoteHistoryResponse)
         def get_vote_history(
             game_group_id: str = None,
             current_user: dict = Depends(require_admin),
@@ -65,12 +78,13 @@ class AdminRouter:
             """
             return self._get_vote_history(current_user, game_group_id)
 
-        @router.get("/game-group")
+        @router.get("/game-group", response_model=GameGroupListResponse)
         def get_game_groups(current_user: dict = Depends(require_admin)):
             """List all game groups with their member counts (admin access required)"""
             return self._get_game_groups(current_user)
 
-        @router.post("/game-group")
+        # Stays 200: create-or-update depending on external_id (upsert semantics).
+        @router.post("/game-group", response_model=GroupUpsertResponse)
         def upsert_game_group(
             group: GameGroupUpsert,
             current_user: dict = Depends(require_groups_admin),
@@ -78,7 +92,9 @@ class AdminRouter:
             """Create or update a game group (groups admin access required)"""
             return self._upsert_game_group(group, current_user)
 
-        @router.post("/game-group/{group_id}/image")
+        @router.post(
+            "/game-group/{group_id}/image", response_model=GroupImageUploadResponse
+        )
         def upload_game_group_image(
             group_id: str,
             upload: GameGroupImageUpload,
@@ -87,7 +103,7 @@ class AdminRouter:
             """Upload/replace a game group's logo image (groups admin access required)"""
             return self._upload_game_group_image(group_id, upload)
 
-        @router.delete("/game-group/{group_id}")
+        @router.delete("/game-group/{group_id}", response_model=GroupDeleteResponse)
         def delete_game_group(
             group_id: str,
             current_user: dict = Depends(require_groups_admin),
@@ -95,7 +111,9 @@ class AdminRouter:
             """Delete a game group by GUID7 external id (groups admin access required)"""
             return self._delete_game_group(group_id, current_user)
 
-        @router.get("/game-group/{group_id}/user")
+        @router.get(
+            "/game-group/{group_id}/user", response_model=GroupUserListResponse
+        )
         def get_group_users(
             group_id: str,
             limit: int = 20,
@@ -109,7 +127,14 @@ class AdminRouter:
                 group_id, limit, offset, sort_by, sort_order, current_user
             )
 
-        @router.post("/game-group/{group_id}/user")
+        # 201 when the membership row is created; re-adding an existing member
+        # is now 409 (was a 200 "already a member" dict). The frontend gate
+        # accepts 200/201 and surfaces detail for the 409.
+        @router.post(
+            "/game-group/{group_id}/user",
+            status_code=201,
+            response_model=GroupMemberAddResponse,
+        )
         def add_group_user(
             group_id: str,
             member: GameGroupMemberRequest,
@@ -118,7 +143,10 @@ class AdminRouter:
             """Add an existing user to a game group (groups admin access required)"""
             return self._add_group_user(group_id, member, current_user)
 
-        @router.delete("/game-group/{group_id}/user/{user_email}")
+        @router.delete(
+            "/game-group/{group_id}/user/{user_email}",
+            response_model=GroupMemberRemoveResponse,
+        )
         def remove_group_user(
             group_id: str,
             user_email: str,
@@ -127,7 +155,7 @@ class AdminRouter:
             """Remove a user from a game group (groups admin access required)"""
             return self._remove_group_user(group_id, user_email, current_user)
 
-        @router.get("/user")
+        @router.get("/user", response_model=UserListResponse)
         def get_users(
             limit: int = 20,
             offset: int = 0,
@@ -143,7 +171,8 @@ class AdminRouter:
                 raise HTTPException(status_code=400, detail=str(exc))
             return self._get_users(limit, offset, sort_by, sort_order, parsed_filter, current_user)
 
-        @router.post("/user")
+        # Stays 200: keyed on username (upsert semantics).
+        @router.post("/user", response_model=UserUpsertResponse)
         def upsert_user(
             user: UserUpsert,
             current_user: dict = Depends(require_admin),
@@ -151,7 +180,7 @@ class AdminRouter:
             """Upsert user information (admin access required)"""
             return self._upsert_user(user, current_user)
 
-        @router.post("/user/magic-link")
+        @router.post("/user/magic-link", response_model=MagicLinkResponse)
         def issue_magic_link(
             link_request: MagicLinkRequest,
             request: Request,
@@ -161,7 +190,7 @@ class AdminRouter:
             user and return it for out-of-band delivery (admin access required)"""
             return self._issue_magic_link(link_request, request)
 
-        @router.delete("/user/{username}")
+        @router.delete("/user/{username}", response_model=UserDeleteResponse)
         def delete_user(
             username: str,
             current_user: dict = Depends(require_admin),
@@ -236,7 +265,11 @@ class AdminRouter:
                 conn.close()
 
             games = [
-                {"game_id": game_id, "title": title, "weekly_votes": weekly_votes}
+                {
+                    "game_id": str(game_id),  # uuid.UUID from the query
+                    "title": title,
+                    "weekly_votes": weekly_votes,
+                }
                 for game_id, title, weekly_votes in rows
             ]
             weeks = games[0]["weekly_votes"] if games else []
@@ -342,7 +375,7 @@ class AdminRouter:
                 )
             return {
                 "message": "User upserted successfully",
-                "user_id": user_id,
+                "user_id": str(user_id),
                 "email": user.email,
                 "username": user.username,
             }
@@ -376,7 +409,11 @@ class AdminRouter:
                     raise HTTPException(status_code=500, detail=f"Failed to delete user: {error_detail}")
 
             deleted_id = successful_ids[0]
-            return {"message": f"User '{username}' deleted successfully", "username": username, "user_id": deleted_id}
+            return {
+                "message": f"User '{username}' deleted successfully",
+                "username": username,
+                "user_id": str(deleted_id),
+            }
         except HTTPException:
             raise
         except Exception as e:
@@ -420,6 +457,9 @@ class AdminRouter:
                 sort_order="ASC",
             )
             for group in groups:
+                # str(): strict response model can't take psycopg2's
+                # uuid.UUID objects (jsonable_encoder stringified them before).
+                group["external_id"] = str(group["external_id"])
                 group["member_count"] = self.db_service.read_table(
                     table_name="game_group_users",
                     filter_criteria=[
@@ -476,7 +516,7 @@ class AdminRouter:
                 )
             return {
                 "message": "Game group upserted successfully",
-                "group_id": successful_ids[0],
+                "group_id": str(successful_ids[0]),
                 "name": group.name,
             }
         except HTTPException:
@@ -553,7 +593,7 @@ class AdminRouter:
 
             return {
                 "message": "Group image uploaded successfully",
-                "group_id": group["external_id"],
+                "group_id": str(group["external_id"]),
                 "size": len(data),
             }
         except HTTPException:
@@ -612,7 +652,7 @@ class AdminRouter:
                 )
             return {
                 "message": f"Game group '{group['name']}' deleted successfully",
-                "group_id": group["external_id"],
+                "group_id": str(group["external_id"]),
             }
         except HTTPException:
             raise
@@ -690,11 +730,12 @@ class AdminRouter:
                 columns=["user_email"],
             )
             if existing:
-                return {
-                    "message": f"User '{member.email}' is already a member of game group '{group['name']}'",
-                    "group_id": group["external_id"],
-                    "email": member.email,
-                }
+                # Conflict instead of 200-with-message dict; the frontend
+                # already surfaces the "detail" text on non-200.
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"User '{member.email}' is already a member of game group '{group['name']}'",
+                )
 
             record = (
                 {"game_group_external_id": group["external_id"], "user_email": member.email},
@@ -708,7 +749,7 @@ class AdminRouter:
                 )
             return {
                 "message": f"User '{member.email}' added to game group '{group['name']}'",
-                "group_id": group["external_id"],
+                "group_id": str(group["external_id"]),
                 "email": member.email,
             }
         except HTTPException:
@@ -738,7 +779,7 @@ class AdminRouter:
                 )
             return {
                 "message": f"User '{user_email}' removed from game group '{group['name']}'",
-                "group_id": group["external_id"],
+                "group_id": str(group["external_id"]),
                 "email": user_email,
             }
         except HTTPException:

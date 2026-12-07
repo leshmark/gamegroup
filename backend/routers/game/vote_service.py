@@ -8,6 +8,12 @@ logger = logging.getLogger(__name__)
 VOTE_WINDOW_DAYS = 14  # Votes older than this are aged out
 
 
+class DuplicateVoteError(ValueError):
+    """Raised when a user tries to add a vote they already hold within the
+    2-week window. Subclasses ValueError so existing callers keep catching it;
+    the router maps it to HTTP 409 (conflict) instead of a generic 404."""
+
+
 class VoteService:
     def __init__(self, db_service: DatabaseService):
         self.db_service = db_service
@@ -77,7 +83,9 @@ class VoteService:
             limit=1,
         )
         if active:
-            raise ValueError("You have already voted for this game in the last 2 weeks")
+            raise DuplicateVoteError(
+                "You have already voted for this game in the last 2 weeks"
+            )
 
         # Match the UNIQUE(game_group_external_id, user_email, game_external_id)
         # index so a re-vote refreshes this group's row (and a vote in another
@@ -99,7 +107,9 @@ class VoteService:
         logger.info(f"User {user_email} voted on game {game_id}")
         return {
             "message": "Vote recorded successfully",
-            "vote_id": vote_id,
+            # str(): strict response model can't take psycopg2's uuid.UUID
+            # objects (jsonable_encoder used to stringify them for the wire).
+            "vote_id": str(vote_id),
             "game_id": game_id,
             "voted": True,
         }

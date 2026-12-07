@@ -692,7 +692,12 @@ class UserAdmin:
                 if req.status == 200:
                     deleted_count += 1
                 else:
-                    error_msg = f"{username}: {req.text}"
+                    # Show the API's "detail" text instead of the raw body.
+                    try:
+                        detail = json.loads(req.text).get("detail", "")
+                    except Exception:  # noqa: BLE001
+                        detail = ""
+                    error_msg = f"{username}: {detail or f'Status {req.status}'}"
                     failed_deletions.append(error_msg)
 
                 # Check if all requests are complete
@@ -1305,7 +1310,10 @@ class UserAdmin:
             return
 
         def on_complete(req):
-            if req.status == 200:
+            # 201 on create since the response-models change (200 tolerated
+            # for rollout safety; already-a-member now arrives as 409 and
+            # falls into the else branch, which shows its "detail").
+            if req.status in (200, 201):
                 self.show_notification(
                     f"User '{email}' added to the group!", "success"
                 )

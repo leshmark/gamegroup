@@ -1,7 +1,7 @@
 """Pydantic models for game night routes"""
 
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional, List
+from typing import Any, Dict, Optional, List
 from datetime import datetime
 
 
@@ -18,3 +18,67 @@ class GameNightCommentCreate(BaseModel):
     comment_text: str = Field(..., min_length=1, max_length=5000, description="Comment text")
     contributor_name: Optional[str] = Field(None, max_length=255, description="Optional display name for guest users")
     game_group_id: Optional[str] = Field(None, description="External (GUID7 UUID) id of the game group this comment belongs to; defaults to the Default group")
+
+
+# --- Response models (attached via response_model= on the routes) ---
+# Session/comment/game rows come straight from the database (psycopg2 returns
+# uuid/decimal/datetime objects that jsonable_encoder stringifies), so they stay
+# Dict[str, Any]; the envelopes around them are strictly typed.
+
+
+class GameNightSessionListResponse(BaseModel):
+    sessions: List[Dict[str, Any]] = Field(
+        description="game_night_sessions rows plus 'games_played_details' (external_id/title/image_url) and 'attendee_names'"
+    )
+    total: int
+    limit: int
+    offset: int
+
+
+class SessionCreateResponse(BaseModel):
+    message: str
+    session_id: str
+
+
+class SessionDeleteResponse(BaseModel):
+    message: str
+    session_id: str
+
+
+class RequestedGamesResponse(BaseModel):
+    games: List[Dict[str, Any]] = Field(
+        description="Top-voted games: external_id, title, bgg_rating, short_description, image_url, bgg_link, rules_link, min_players, max_players, next_play_vote_count"
+    )
+
+
+class VoteCountsResponse(BaseModel):
+    vote_counts: Dict[str, int] = Field(description="game external id -> active vote count")
+    cutoff: str = Field(description="ISO timestamp of the oldest vote still counted")
+
+
+class VotersResponse(BaseModel):
+    voters: List[str] = Field(description="Usernames (falling back to email) of members with active votes")
+    cutoff: str
+
+
+class GroupMemberItem(BaseModel):
+    email: str
+    username: str
+
+
+class GroupMembersResponse(BaseModel):
+    members: List[GroupMemberItem]
+
+
+class DiscussionCommentsResponse(BaseModel):
+    comments: List[Dict[str, Any]] = Field(description="game_night_comments rows")
+
+
+class CommentCreateResponse(BaseModel):
+    message: str
+    comment_id: str
+
+
+class CommentDeleteResponse(BaseModel):
+    message: str
+    comment_id: str

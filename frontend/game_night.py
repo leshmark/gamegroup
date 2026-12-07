@@ -620,7 +620,9 @@ class GameNight(VoteMixin):
 
         def on_complete(req):
             if message_div:
-                if req.status == 200:
+                # 201 on create since the response-models change (200 tolerated
+                # for rollout safety).
+                if req.status in (200, 201):
                     message_div[0].text = "Game night session saved!"
                     message_div[0].className = "message success"
                     # Reset form
@@ -929,7 +931,9 @@ class GameNight(VoteMixin):
                 payload["contributor_name"] = name_el[0].value.strip()
 
         def on_complete(req):
-            if req.status == 200:
+            # 201 on create since the response-models change (200 tolerated
+            # for rollout safety).
+            if req.status in (200, 201):
                 if text_el:
                     text_el[0].value = ""
                 name_el = document.get(selector="#discussion-contributor-name")

@@ -412,7 +412,11 @@ class GamesGrid(VoteMixin):
             else:
                 button.textContent = original_text
                 button.disabled = False
-                error_text = req.text
+                # Show the API's "detail" text instead of the raw body.
+                try:
+                    error_text = json.loads(req.text).get("detail", req.text)
+                except Exception:  # noqa: BLE001
+                    error_text = "Unknown error"
                 self.show_notification(
                     f"Failed to update favorite. Status: {req.status}. Error: {error_text}",
                     "error",

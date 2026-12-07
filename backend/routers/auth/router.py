@@ -7,7 +7,16 @@ from fastapi.responses import Response
 import logging
 
 from ..request_helpers import extract_base_url
-from .models import AuthRequest, VerifyLinkRequest, SetPINRequest, LoginWithPINRequest
+from .models import (
+    AuthRequest,
+    CurrentUserResponse,
+    LoginWithPINRequest,
+    MessageResponse,
+    SetPINRequest,
+    UserGameGroupsResponse,
+    VerifyLinkRequest,
+    VerifyLinkResponse,
+)
 from .auth_service import AuthService
 from .email_service import EmailService
 from auth_dependencies import AuthDependencies
@@ -28,24 +37,25 @@ class AuthRouter:
         router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
         get_current_user = self.auth_dependencies._get_current_user_dependency()
 
-        @router.get("/me")
+        @router.get("/me", response_model=CurrentUserResponse)
         def get_current_user_info(current_user: dict = Depends(get_current_user)):
             """Get current authenticated user information from JWT token, including their authorizations"""
             return self._get_current_user_info(current_user)
 
-        @router.post("/action/request-link")
+        # Stays 200 for unknown emails on purpose (no user enumeration).
+        @router.post("/action/request-link", response_model=MessageResponse)
         def request_auth_link(auth_request: AuthRequest, request: Request):
             """Request a one-time authentication link via email"""
             return self._request_auth_link(auth_request, request)
 
-        @router.post("/action/verify-link")
+        @router.post("/action/verify-link", response_model=VerifyLinkResponse)
         def verify_auth_link(verify_request: VerifyLinkRequest):
             """Verify the one-time authentication link"""
             return self._verify_auth_link(verify_request)
 
         require_viewer = self.auth_dependencies._get_require_viewer_dependency()
 
-        @router.get("/game-group")
+        @router.get("/game-group", response_model=UserGameGroupsResponse)
         def get_user_game_groups(current_user: dict = Depends(require_viewer)):
             """List the game groups the authenticated user belongs to (viewer access required). Used by the nav group switcher."""
             return self._get_user_game_groups(current_user)
@@ -58,12 +68,12 @@ class AuthRouter:
             """Serve a game group's uploaded logo image."""
             return self._get_game_group_image(group_id)
 
-        @router.post("/action/set-pin")
+        @router.post("/action/set-pin", response_model=MessageResponse)
         def set_pin(set_pin_request: SetPINRequest, current_user: dict = Depends(require_viewer)):
             """Set or reset the PIN for the authenticated user"""
             return self._set_pin(set_pin_request, current_user)
 
-        @router.post("/action/login-with-pin")
+        @router.post("/action/login-with-pin", response_model=MessageResponse)
         def login_with_pin(login_request: LoginWithPINRequest):
             """Authenticate using email and PIN backup, returning a JWT"""
             return self._login_with_pin(login_request)
@@ -109,6 +119,9 @@ class AuthRouter:
             )
             for group in groups:
                 # Presence flag only; the bytes come from the image endpoint.
+                # str(external_id): the strict response model can't take
+                # psycopg2's uuid.UUID objects (jsonable_encoder did that).
+                group["external_id"] = str(group["external_id"])
                 group["has_image"] = bool(group.pop("image_content_type", None))
             return {"game_groups": groups}
         except Exception as e:
