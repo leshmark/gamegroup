@@ -19,6 +19,7 @@ class GameNight(VoteMixin):
         self._current_page = 1
         self._all_games = []  # populated when section is shown
         self._group_members = []  # populated when section is shown (attendee picker)
+        self._quick_vote_bound = False  # static quick-vote widgets bind once
 
     @staticmethod
     def _utc_string_to_local(dt_string):
@@ -61,6 +62,7 @@ class GameNight(VoteMixin):
         self._load_group_members()
         self._show_hide_log_play_button()
         self._load_discussion()
+        self._bind_quick_vote()
 
     def _show_hide_log_play_button(self):
         section = document.get(selector="#game-night-form-panel")
@@ -146,7 +148,7 @@ class GameNight(VoteMixin):
                         vote_cell = (
                             f'<button class="game-card-next-play-vote-btn requested-game-vote-btn"'
                             f' data-game-id="{g["external_id"]}">'
-                            f"Play Next {g['next_play_vote_count']}"
+                            f"Vote +/- {g['next_play_vote_count']}"
                             f"</button>"
                         )
                     else:
@@ -191,6 +193,101 @@ class GameNight(VoteMixin):
     def on_votes_changed(self):
         """Refresh the voters line after a vote toggle succeeds (VoteMixin hook)."""
         self._load_voters()
+
+    # ------------------------------------------------------------------ #
+    # Quick vote – dropdown + toggle button below the Requested Games     #
+    # header; toggling reuses VoteMixin against the group-scoped library  #
+    # ------------------------------------------------------------------ #
+
+    def _bind_quick_vote(self):
+        """Wire the quick-vote dropdown and toggle button. The row is
+        contributor/admin-only, matching the vote buttons elsewhere."""
+        row = document.get(selector="#quick-vote-row")
+        select_el = document.get(selector="#quick-vote-select")
+        btn = document.get(selector="#quick-vote-btn")
+        if not row or not select_el or not btn:
+            return
+        if not self._has_contributor_or_admin():
+            row[0].style.display = "none"
+            return
+        row[0].style.display = ""
+        if not self._quick_vote_bound:
+            # load() runs repeatedly (section shown, log form opened); these
+            # static elements would otherwise accumulate duplicate handlers.
+            select_el[0].bind("change", self._handle_quick_vote_change)
+            btn[0].bind("click", self.toggle_vote)
+            self._quick_vote_bound = True
+
+    def _render_quick_vote_select(self):
+        """Fill the quick-vote dropdown from the group-scoped library list
+        (the same fetch that feeds the log-form game picker)."""
+        select_el = document.get(selector="#quick-vote-select")
+        if not select_el:
+            return
+        options_html = "".join(
+            f'<option value="{g["external_id"]}">{g["title"]}</option>'
+            for g in sorted(self._all_games, key=lambda g: g["title"].lower())
+        )
+        if not options_html:
+            select_el[0].innerHTML = '<option value="" disabled selected>No games found</option>'
+        else:
+            select_el[0].innerHTML = (
+                '<option value="" disabled selected>Choose a game to vote on…</option>'
+                + options_html
+            )
+        # The rebuilt list drops the selection; clear the button to match
+        self._reset_quick_vote_button()
+
+    def _reset_quick_vote_button(self):
+        btn = document.get(selector="#quick-vote-btn")
+        if not btn:
+            return
+        button = btn[0]
+        button.disabled = True
+        button.textContent = "Vote +/-"
+        button.classList.remove("voted")
+        button.removeAttribute("data-game-id")
+
+    def _handle_quick_vote_change(self, event):
+        """Point the toggle button at the selected game and show its current
+        vote state (count + whether the current user has already voted)."""
+        select_el = document.get(selector="#quick-vote-select")
+        btn = document.get(selector="#quick-vote-btn")
+        if not select_el or not btn:
+            return
+        game_id = select_el[0].value
+        if not game_id:
+            self._reset_quick_vote_button()
+            return
+        button = btn[0]
+        button.setAttribute("data-game-id", game_id)
+        button.disabled = True
+        button.textContent = "..."
+        self._refresh_quick_vote_state(game_id, button)
+
+    def _refresh_quick_vote_state(self, game_id, button):
+        """GET the selected game's vote info and render it on the quick-vote
+        button (success path reuses VoteMixin._update_vote_button)."""
+
+        def on_complete(req):
+            if req.status == 200:
+                response = json.loads(req.text)
+                self._update_vote_button(
+                    button,
+                    response.get("total_votes", 0),
+                    response.get("user_has_voted", False),
+                )
+            else:
+                button.textContent = "Vote +/-"
+                button.disabled = False
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/game/{game_id}/vote{self._group_suffix(sep='?')}", True)
+        req.set_header(
+            "Authorization", f"Bearer {storage.get('auth_token','')}"
+        )
+        req.send()
 
     def _load_voters(self):
         """Show which members have cast a next-play vote — names only, not what
@@ -352,6 +449,7 @@ class GameNight(VoteMixin):
                 self._all_games = data.get("games", [])
                 # Populate the select with all games initially
                 self._update_game_select("")
+                self._render_quick_vote_select()
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)

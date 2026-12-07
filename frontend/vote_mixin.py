@@ -118,7 +118,7 @@ class VoteMixin:
 
     def _update_vote_button(self, button, count, user_voted):
         """Update vote button text and styling after a successful toggle"""
-        button.textContent = f"Play Next {count}"
+        button.textContent = f"Vote +/- {count}"
         if user_voted:
             button.classList.add("voted")
         else:

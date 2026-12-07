@@ -102,7 +102,7 @@ class GameCard:
             next_play_vote_count = self.game.get("next_play_vote_count", 0)
             next_play_vote_html = f'''
             <button class="game-card-next-play-vote-btn" data-game-id="{self.game["external_id"]}" title="Vote for next play">
-                Play Next {next_play_vote_count}
+                Vote +/- {next_play_vote_count}
             </button>
             '''
 
