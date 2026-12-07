@@ -1,6 +1,23 @@
 """Shared request-parsing helpers used by multiple routers."""
 
+from decimal import Decimal
+
 from fastapi import Request
+
+
+def rows_decimals_to_float(rows):
+    """Return a copy of database rows with Decimal values converted to float.
+
+    Response models type raw view rows as ``Dict[str, Any]``, and pydantic v2
+    serializes ``Decimal`` inside ``Any`` fields as a JSON **string** — the
+    old untyped path (jsonable_encoder) emitted a float.  The frontend formats
+    ``bgg_rating`` with ``:.1f`` (game_card.py), which raises on a str.  Only
+    ``bgg_rating`` is DECIMAL today, but the helper covers every column.
+    """
+    return [
+        {k: (float(v) if isinstance(v, Decimal) else v) for k, v in row.items()}
+        for row in rows
+    ]
 
 
 def extract_base_url(request: Request) -> str:

@@ -25,6 +25,7 @@ from .vote_service import DuplicateVoteError, VoteService
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
+from ..request_helpers import rows_decimals_to_float
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +209,9 @@ class GameRouter:
                 search_query=search,
                 search_columns=search_cols,
             )
-            return {"games": games, "total": total_count, "limit": limit, "offset": offset}
+            # Decimal -> float: pydantic's Any serializer would emit
+            # bgg_rating as a JSON string (game_card formats it :.1f).
+            return {"games": rows_decimals_to_float(games), "total": total_count, "limit": limit, "offset": offset}
         except HTTPException:
             # don't rewrap intentional HTTP errors as 500
             raise

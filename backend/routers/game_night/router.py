@@ -23,6 +23,7 @@ from .models import (
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
+from ..request_helpers import rows_decimals_to_float
 
 logger = logging.getLogger(__name__)
 
@@ -440,7 +441,9 @@ class GameNightRouter:
                     game["next_play_vote_count"] = count
                     result.append(game)
 
-            return {"games": result}
+            # Decimal -> float (same reason as the games list; keeps the
+            # requested-games wire format identical to the pre-model path).
+            return {"games": rows_decimals_to_float(result)}
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
