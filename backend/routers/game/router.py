@@ -25,7 +25,7 @@ from .vote_service import DuplicateVoteError, VoteService
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
-from ..request_helpers import rows_decimals_to_float
+from ..request_helpers import RequestHelpers
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class GameRouter:
         self.csv_service = CSVService(self.db_service, self.game_service)
         self.vote_service = VoteService(self.db_service)
         self.group_id_validator = GroupIdValidator(self.db_service)
+        self.request_helpers = RequestHelpers()
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -211,7 +212,7 @@ class GameRouter:
             )
             # Decimal -> float: pydantic's Any serializer would emit
             # bgg_rating as a JSON string (game_card formats it :.1f).
-            return {"games": rows_decimals_to_float(games), "total": total_count, "limit": limit, "offset": offset}
+            return {"games": self.request_helpers.rows_decimals_to_float(games), "total": total_count, "limit": limit, "offset": offset}
         except HTTPException:
             # don't rewrap intentional HTTP errors as 500
             raise

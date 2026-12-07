@@ -23,7 +23,7 @@ from .models import (
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
-from ..request_helpers import rows_decimals_to_float
+from ..request_helpers import RequestHelpers
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ class GameNightRouter:
         self.db_service = DatabaseService()
         self.auth_dependencies = AuthDependencies()
         self.group_id_validator = GroupIdValidator(self.db_service)
+        self.request_helpers = RequestHelpers()
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -443,7 +444,7 @@ class GameNightRouter:
 
             # Decimal -> float (same reason as the games list; keeps the
             # requested-games wire format identical to the pre-model path).
-            return {"games": rows_decimals_to_float(result)}
+            return {"games": self.request_helpers.rows_decimals_to_float(result)}
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:

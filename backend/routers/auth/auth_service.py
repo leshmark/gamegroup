@@ -6,7 +6,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
 
-from jwt_config import JWT_PAYLOAD_VERSION, get_jwt_secret
+from jwt_config import JWT_PAYLOAD_VERSION, JWTConfig
 
 
 class AuthService:
@@ -23,7 +23,7 @@ class AuthService:
         self.db_service = db_service
         # No default: a misconfigured deploy must fail loudly rather than
         # silently sign tokens with a well-known key (see jwt_config).
-        self.jwt_secret = get_jwt_secret()
+        self.jwt_secret = JWTConfig().get_jwt_secret()
         self.jwt_algorithm = "HS256"
         self._ph = PasswordHasher()
 

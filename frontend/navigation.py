@@ -4,7 +4,7 @@ from browser import ajax, document, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from utils import has_authorization
+from utils import Utils
 
 
 class Navigation:
@@ -26,6 +26,7 @@ class Navigation:
         self.games_grid = games_grid
         self.user_login = user_login
         self.game_night = game_night
+        self.utils = Utils()
         self.current_user.update_navigation = self.update_navigation
         window.bind("hashchange", lambda e: self.update_navigation())
         # Nav group switcher state
@@ -58,7 +59,7 @@ class Navigation:
 
     def has_authorization(self, permission):
         """Check if current user has a specific authorization"""
-        return has_authorization(self.current_user, permission)
+        return self.utils.has_authorization(self.current_user, permission)
 
     def set_element_visibility(self, element_id, visible):
         """Set visibility of a DOM element"""

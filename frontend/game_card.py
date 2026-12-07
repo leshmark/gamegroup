@@ -1,6 +1,6 @@
 import json
 
-from utils import authorizations_of, rulespal_url
+from utils import Utils
 
 
 class GameCard:
@@ -17,8 +17,9 @@ class GameCard:
         """
         self.game = game_data
         self.current_user = current_user
+        self.utils = Utils()
         # Flat authorization list for the logged-in user ([] when logged out)
-        self.authorizations = authorizations_of(self.current_user)
+        self.authorizations = self.utils.authorizations_of(self.current_user)
 
     def render(self):
         """Generate and return the HTML for this game card"""
@@ -70,7 +71,7 @@ class GameCard:
 
         # Handle rulespal rulebook link (stored column first, else derived from title)
         rules_link_html = ""
-        rulespal_link = self.game.get("rules_link") or rulespal_url(
+        rulespal_link = self.game.get("rules_link") or self.utils.rulespal_url(
             self.game.get("title", "")
         )
         if rulespal_link:

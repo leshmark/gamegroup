@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import Response
 import logging
 
-from ..request_helpers import extract_base_url
+from ..request_helpers import RequestHelpers
 from .models import (
     AuthRequest,
     CurrentUserResponse,
@@ -31,6 +31,7 @@ class AuthRouter:
         self.auth_service = AuthService(self.db_service)
         self.email_service = EmailService()
         self.auth_dependencies = AuthDependencies()
+        self.request_helpers = RequestHelpers()
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -167,7 +168,7 @@ class AuthRouter:
         ``POST /api/v1/admin/user/magic-link``.
         """
         email = auth_request.email
-        base_url = extract_base_url(request)
+        base_url = self.request_helpers.extract_base_url(request)
         logger.info(f"Extracted base_url: {base_url}")
 
         send_link = True

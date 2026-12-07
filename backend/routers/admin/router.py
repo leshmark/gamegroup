@@ -6,7 +6,7 @@ import psycopg2
 from fastapi import APIRouter, HTTPException, Depends, Request
 
 from ..auth.auth_service import AuthService
-from ..request_helpers import extract_base_url
+from ..request_helpers import RequestHelpers
 from .models import (
     AuthorizationListResponse,
     GameGroupImageUpload,
@@ -48,6 +48,7 @@ class AdminRouter:
         self.auth_dependencies = AuthDependencies()
         self.auth_service = AuthService(self.db_service)
         self.group_id_validator = GroupIdValidator(self.db_service)
+        self.request_helpers = RequestHelpers()
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -431,7 +432,7 @@ class AdminRouter:
             if not self.auth_service.verify_user_exists(email):
                 raise HTTPException(status_code=404, detail=f"User '{email}' not found")
             magic_link = self.auth_service.build_magic_link(
-                email, base_url=extract_base_url(request), one_time_link=False
+                email, base_url=self.request_helpers.extract_base_url(request), one_time_link=False
             )
             return {"message": "Magic link generated", "magic_link": magic_link}
         except HTTPException:

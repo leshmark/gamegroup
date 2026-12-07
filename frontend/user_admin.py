@@ -4,7 +4,7 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from utils import has_authorization, show_inline_notification
+from utils import Utils
 
 
 class UserAdmin:
@@ -24,14 +24,15 @@ class UserAdmin:
         # CurrentUser instance, wired in by App once user info is loaded; used
         # to check the is_groups_admin permission for the group controls.
         self.current_user = None
+        self.utils = Utils()
 
     def has_authorization(self, permission):
         """Check if the signed-in user has a specific authorization"""
-        return has_authorization(self.current_user, permission)
+        return self.utils.has_authorization(self.current_user, permission)
 
     def show_notification(self, message, message_type="success", duration=4000):
         """Display an inline notification in #admin-message."""
-        show_inline_notification("admin-message", message, message_type, duration)
+        self.utils.show_inline_notification("admin-message", message, message_type, duration)
 
     def show_add_user_form(self):
         """Display the add user form"""
