@@ -3137,6 +3137,39 @@ footer {
     color: #3498db;
 }
 
+/* Quick vote: group-scoped game dropdown + next-play toggle button
+   directly below the Requested Games header */
+.quick-vote-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.5rem 0 0.75rem;
+}
+
+.quick-vote-row label {
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+
+.quick-vote-row select {
+    min-width: 220px;
+    max-width: 360px;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border-color, #ddd);
+    border-radius: 4px;
+    font-size: 0.9rem;
+    background: var(--input-bg, #fff);
+    color: inherit;
+}
+
+.quick-vote-row button:disabled {
+    opacity: 0.6;
+    cursor: default;
+    /* suppress the red hover state of .game-card-next-play-vote-btn */
+    pointer-events: none;
+}
+
 /* Voters line under the Requested games grid */
 .requested-games-voters {
     margin: 0.5rem 0 0;

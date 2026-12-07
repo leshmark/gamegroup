@@ -128,6 +128,14 @@
         <!-- Requested Games -->
         <div class="game-night-panel">
             <h3>Requested Games</h3>
+            <!-- Quick vote: pick any game in the (group-scoped) library and toggle a next-play vote -->
+            <div id="quick-vote-row" class="quick-vote-row">
+                <label for="quick-vote-select">Quick vote:</label>
+                <select id="quick-vote-select">
+                    <option value="" disabled selected>Loading games&hellip;</option>
+                </select>
+                <button type="button" id="quick-vote-btn" class="game-card-next-play-vote-btn" disabled>Vote +/-</button>
+            </div>
             <p>Top games by vote count — check the ones played and use &ldquo;Populate from Votes&rdquo; below.</p>
             <table class="game-night-requested-table">
                 <thead>
