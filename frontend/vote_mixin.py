@@ -4,14 +4,14 @@ from browser import ajax, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from utils import group_suffix
 
 
 class VoteMixin:
     """Mixin that provides next-play vote toggle behaviour.
 
     Consumers must either inherit show_notification or accept the default
-    window.alert fallback used here.
+    window.alert fallback used here, and must set ``self.utils`` (a Utils
+    instance) in their ``__init__`` — GamesGrid and GameNight do.
     """
 
     def show_notification(self, message, message_type="error"):
@@ -26,7 +26,7 @@ class VoteMixin:
     def _group_suffix(self, sep="&"):
         """Query-string suffix scoping a vote request to the nav-selected game
         group (persisted in localStorage by the nav group switcher)."""
-        return group_suffix(sep)
+        return self.utils.group_suffix(sep)
 
     def toggle_vote(self, event):
         """Handle next play vote toggle"""

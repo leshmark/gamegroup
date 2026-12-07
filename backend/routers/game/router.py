@@ -6,14 +6,26 @@ import json
 import logging
 import io
 
-from .models import GameCreate, AddGameByBGGLink, VoteRequest
+from .models import (
+    AddGameByBGGResponse,
+    AddGameByBGGLink,
+    CSVUploadResponse,
+    GameCreate,
+    GameDeleteResponse,
+    GameListResponse,
+    GameUpsertResponse,
+    VoteRequest,
+    VoteStatusResponse,
+    VoteToggleResponse,
+)
 from .game_service import GameDataService
 from .bgg_scraper import BGGScraper
 from .csv_service import CSVService
-from .vote_service import VoteService
+from .vote_service import DuplicateVoteError, VoteService
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
+from ..request_helpers import RequestHelpers
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +39,7 @@ class GameRouter:
         self.csv_service = CSVService(self.db_service, self.game_service)
         self.vote_service = VoteService(self.db_service)
         self.group_id_validator = GroupIdValidator(self.db_service)
+        self.request_helpers = RequestHelpers()
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -37,7 +50,7 @@ class GameRouter:
             self.auth_dependencies._get_require_groups_admin_dependency()
         )
 
-        @router.get("")
+        @router.get("", response_model=GameListResponse)
         def get_games(
             limit: int = 20,
             offset: int = 0,
@@ -67,7 +80,9 @@ class GameRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_games(limit, offset, sort_by, sort_order, parsed_filter, search, columns, current_user, game_group_id=group_id)
 
-        @router.post("")
+        # Stays 200 on create: this is an upsert (bgg_link+owner or title+owner
+        # key), not a pure create, and the frontend gates on 200.
+        @router.post("", response_model=GameUpsertResponse)
         def upsert_game(
             game: GameCreate,
             current_user: dict = Depends(require_contributor),
@@ -75,7 +90,9 @@ class GameRouter:
             """Add or update a game in the library (contributor access required). Uses bgg_link+owner or title+owner as unique key."""
             return self._upsert_game(game, current_user)
 
-        @router.post("/action/add-game-by-bgg-link")
+        @router.post(
+            "/action/add-game-by-bgg-link", response_model=AddGameByBGGResponse
+        )
         def upsert_game_by_bgg_link(
             request: AddGameByBGGLink,
             current_user: dict = Depends(require_contributor),
@@ -83,7 +100,8 @@ class GameRouter:
             """Add or update a game from a BoardGameGeek URL, optionally using cached BGG JSON first (contributor access required). Uses bgg_link+owner as unique key."""
             return self._upsert_game_by_bgg_link(request, current_user)
 
-        @router.post("/upload-csv")
+        # Partial imports stay 200 with the per-row "errors" list by design.
+        @router.post("/upload-csv", response_model=CSVUploadResponse)
         async def upload_games_csv(
             file: UploadFile = File(...),
             current_user: dict = Depends(require_contributor),
@@ -108,7 +126,7 @@ class GameRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._download_games_csv(current_user, game_group_id=group_id)
 
-        @router.delete("/{game_id}")
+        @router.delete("/{game_id}", response_model=GameDeleteResponse)
         def delete_game(
             game_id: str,
             current_user: dict = Depends(require_groups_admin),
@@ -118,7 +136,7 @@ class GameRouter:
             is gated above per-group admin; owner decision 2026-12-04)"""
             return self._delete_game(game_id, current_user)
 
-        @router.get("/{game_id}/vote")
+        @router.get("/{game_id}/vote", response_model=VoteStatusResponse)
         def get_game_votes(
             game_id: str,
             game_group_id: str = None,
@@ -130,7 +148,13 @@ class GameRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_game_votes(game_id, current_user, game_group_id=group_id)
 
-        @router.post("/{game_id}/vote")
+        # Toggle (add or remove), so 200 either way; vote_id is only present
+        # on the add branch (response_model_exclude_none keeps the wire shape).
+        @router.post(
+            "/{game_id}/vote",
+            response_model=VoteToggleResponse,
+            response_model_exclude_none=True,
+        )
         def vote_on_game(
             game_id: str,
             vote_request: VoteRequest,
@@ -186,7 +210,9 @@ class GameRouter:
                 search_query=search,
                 search_columns=search_cols,
             )
-            return {"games": games, "total": total_count, "limit": limit, "offset": offset}
+            # Decimal -> float: pydantic's Any serializer would emit
+            # bgg_rating as a JSON string (game_card formats it :.1f).
+            return {"games": self.request_helpers.rows_decimals_to_float(games), "total": total_count, "limit": limit, "offset": offset}
         except HTTPException:
             # don't rewrap intentional HTTP errors as 500
             raise
@@ -255,7 +281,10 @@ class GameRouter:
                 game_id, current_user["email"]
             )
 
-            return {"message": "Game added/updated successfully", "game_id": game_id}
+            # str(): psycopg2 hands back uuid.UUID objects for external ids;
+            # jsonable_encoder already stringified them on the wire before —
+            # the strict response model now requires the real thing.
+            return {"message": "Game added/updated successfully", "game_id": str(game_id)}
         except HTTPException:
             raise
         except Exception as e:
@@ -338,7 +367,7 @@ class GameRouter:
 
             return {
                 "message": "Game added/updated successfully from BGG",
-                "game_id": game_id,
+                "game_id": str(game_id),
                 "bgg_id": game_info['bgg_id'],
                 "title": game_info['title'],
                 "owner": request.owner,
@@ -442,6 +471,10 @@ class GameRouter:
             return self.vote_service.vote_on_game(
                 game_id, current_user["email"], vote_request.vote, game_group_id=game_group_id
             )
+        except DuplicateVoteError as e:
+            # Already holding a vote within the window is a conflict, not a
+            # missing resource (was previously reported as 404).
+            raise HTTPException(status_code=409, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except Exception as e:

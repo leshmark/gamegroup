@@ -6,10 +6,24 @@ import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from .models import GameNightSessionCreate, GameNightCommentCreate
+from .models import (
+    CommentCreateResponse,
+    CommentDeleteResponse,
+    DiscussionCommentsResponse,
+    GameNightCommentCreate,
+    GameNightSessionCreate,
+    GameNightSessionListResponse,
+    GroupMembersResponse,
+    RequestedGamesResponse,
+    SessionCreateResponse,
+    SessionDeleteResponse,
+    VoteCountsResponse,
+    VotersResponse,
+)
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
+from ..request_helpers import RequestHelpers
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +33,7 @@ class GameNightRouter:
         self.db_service = DatabaseService()
         self.auth_dependencies = AuthDependencies()
         self.group_id_validator = GroupIdValidator(self.db_service)
+        self.request_helpers = RequestHelpers()
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -27,7 +42,7 @@ class GameNightRouter:
         require_contributor = self.auth_dependencies._get_require_contributor_dependency()
         require_admin = self.auth_dependencies._get_require_admin_dependency()
 
-        @router.get("")
+        @router.get("", response_model=GameNightSessionListResponse)
         def get_game_night_sessions(
             limit: int = 10,
             offset: int = 0,
@@ -48,7 +63,9 @@ class GameNightRouter:
                 limit, offset, current_user, filter_criteria=parsed_filter, game_group_id=group_id
             )
 
-        @router.post("")
+        # 201: unambiguous create (key_fields is always {}); the frontend gate
+        # for this call site accepts 200/201.
+        @router.post("", status_code=201, response_model=SessionCreateResponse)
         def create_game_night_session(
             session: GameNightSessionCreate,
             current_user: dict = Depends(require_contributor),
@@ -56,7 +73,7 @@ class GameNightRouter:
             """Create a new game night session entry (contributor access required)"""
             return self._create_game_night_session(session, current_user)
 
-        @router.get("/requested-games")
+        @router.get("/requested-games", response_model=RequestedGamesResponse)
         def get_requested_games(
             limit: int = 5,
             game_group_id: str = None,
@@ -68,7 +85,7 @@ class GameNightRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_requested_games(limit, current_user, game_group_id=group_id)
 
-        @router.get("/vote-counts")
+        @router.get("/vote-counts", response_model=VoteCountsResponse)
         def get_vote_counts(
             game_ids: str = None,
             game_group_id: str = None,
@@ -85,7 +102,7 @@ class GameNightRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_vote_counts(game_ids, current_user, game_group_id=group_id)
 
-        @router.get("/voters")
+        @router.get("/voters", response_model=VotersResponse)
         def get_voters(
             game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
@@ -98,7 +115,7 @@ class GameNightRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_voters(current_user, game_group_id=group_id)
 
-        @router.get("/group-members")
+        @router.get("/group-members", response_model=GroupMembersResponse)
         def get_group_members(
             game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
@@ -110,7 +127,7 @@ class GameNightRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_group_members(group_id)
 
-        @router.delete("/{session_id}")
+        @router.delete("/{session_id}", response_model=SessionDeleteResponse)
         def delete_game_night_session(
             session_id: str,
             current_user: dict = Depends(require_admin),
@@ -118,7 +135,7 @@ class GameNightRouter:
             """Delete a game night session by external GUID7 id (admin access required)"""
             return self._delete_game_night_session(session_id, current_user)
 
-        @router.get("/discussion")
+        @router.get("/discussion", response_model=DiscussionCommentsResponse)
         def get_discussion_comments(
             game_group_id: str = None,
             current_user: dict = Depends(require_viewer),
@@ -129,7 +146,8 @@ class GameNightRouter:
             self.auth_dependencies.require_group_viewer(current_user, group_id)
             return self._get_discussion_comments(current_user, game_group_id=group_id)
 
-        @router.post("/discussion")
+        # 201: unambiguous create; the frontend gate accepts 200/201.
+        @router.post("/discussion", status_code=201, response_model=CommentCreateResponse)
         def post_discussion_comment(
             comment: GameNightCommentCreate,
             current_user: dict = Depends(require_viewer),
@@ -137,7 +155,9 @@ class GameNightRouter:
             """Post a comment to the upcoming game night discussion (viewer access required)"""
             return self._post_discussion_comment(comment, current_user)
 
-        @router.delete("/discussion/{comment_id}")
+        @router.delete(
+            "/discussion/{comment_id}", response_model=CommentDeleteResponse
+        )
         def delete_discussion_comment(
             comment_id: str,
             current_user: dict = Depends(require_admin),
@@ -285,7 +305,10 @@ class GameNightRouter:
             if errors:
                 raise HTTPException(status_code=500, detail=f"Failed to create game night session: {errors[0]['error']}")
 
-            return {"message": "Game night session created successfully", "session_id": successful_ids[0]}
+            return {
+                "message": "Game night session created successfully",
+                "session_id": str(successful_ids[0]),
+            }
         except HTTPException:
             raise
         except Exception as e:
@@ -348,8 +371,10 @@ class GameNightRouter:
             counts = self._vote_counts_by_game(
                 game_ids=parsed_ids, cutoff=cutoff, game_group_id=game_group_id
             )
+            # Keys arrive as uuid.UUID from the aggregate query; stringify for
+            # the strict Dict[str, int] response model (the wire always did).
             return {
-                "vote_counts": counts,
+                "vote_counts": {str(gid): count for gid, count in counts.items()},
                 "cutoff": cutoff.isoformat(),
             }
         except HTTPException:
@@ -417,7 +442,9 @@ class GameNightRouter:
                     game["next_play_vote_count"] = count
                     result.append(game)
 
-            return {"games": result}
+            # Decimal -> float (same reason as the games list; keeps the
+            # requested-games wire format identical to the pre-model path).
+            return {"games": self.request_helpers.rows_decimals_to_float(result)}
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
@@ -518,7 +545,10 @@ class GameNightRouter:
             if errors:
                 raise HTTPException(status_code=500, detail=f"Failed to post comment: {errors[0]['error']}")
 
-            return {"message": "Comment posted successfully", "comment_id": successful_ids[0]}
+            return {
+                "message": "Comment posted successfully",
+                "comment_id": str(successful_ids[0]),
+            }
         except HTTPException:
             raise
         except Exception as e:

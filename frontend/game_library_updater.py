@@ -4,13 +4,14 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from utils import group_suffix
+from utils import Utils
 
 
 class GameLibraryUpdater:
     """Handles updating game data from BoardGameGeek"""
 
     def __init__(self):
+        self.utils = Utils()
         document["refresh-game-data-btn"].bind("click", self.refresh_game_data)
 
     def refresh_game_data(self, event):
@@ -167,7 +168,7 @@ class GameLibraryUpdater:
         # nav-selected group persisted by the group switcher.
         fetch_req.open(
             "GET",
-            f"{BASE_URL}/api/v1/game?limit=1000&filter_criteria={filter_str}{group_suffix()}",
+            f"{BASE_URL}/api/v1/game?limit=1000&filter_criteria={filter_str}{self.utils.group_suffix()}",
             True,
         )
         fetch_req.set_header("Authorization", f"Bearer {auth_token}")

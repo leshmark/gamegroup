@@ -50,20 +50,26 @@ class App:
         self.navigation.update_navigation()
 
 
-# Poll for auth_token changes every 5 seconds and reload if it changes
-_previous_auth_token = storage.get("auth_token", None)
-_poll_interval = None
+class AuthTokenWatcher:
+    """Polls for auth_token changes every 5 seconds and reloads on change.
 
-def _check_auth_token():
-    """Check for changes in authentication token and reload page if changed."""
-    global _previous_auth_token
-    current_token = storage.get("auth_token", None)
-    if current_token != _previous_auth_token:
-        timer.clear_interval(_poll_interval)
-        window.location.reload()
-    _previous_auth_token = current_token
+    A class (not module-level functions/globals) per the project policy that
+    every function is a method on a class (owner rule 2026-12-07)."""
 
-_poll_interval = timer.set_interval(_check_auth_token, 5000)
+    def __init__(self):
+        self._previous_auth_token = storage.get("auth_token", None)
+        self._poll_interval = timer.set_interval(self._check_auth_token, 5000)
+
+    def _check_auth_token(self):
+        """Check for changes in authentication token and reload page if changed."""
+        current_token = storage.get("auth_token", None)
+        if current_token != self._previous_auth_token:
+            timer.clear_interval(self._poll_interval)
+            window.location.reload()
+        self._previous_auth_token = current_token
+
+
+auth_token_watcher = AuthTokenWatcher()
 
 # Initialize the application
 app = App()

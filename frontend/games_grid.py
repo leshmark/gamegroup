@@ -6,7 +6,7 @@ from browser.local_storage import storage
 
 from config import BASE_URL
 from game_card import GameCard
-from utils import group_suffix, show_inline_notification
+from utils import Utils
 from vote_mixin import VoteMixin
 
 SORT_OPTIONS = [
@@ -35,13 +35,14 @@ class GamesGrid(VoteMixin):
         self.search_query = ""
         self._search_timer = None
         self.current_user = current_user
+        self.utils = Utils()
         self.render_sort_controls()
         document["add-sort-btn"].bind("click", self.add_sort_row)
         document["games-search-input"].bind("input", self._handle_search_input)
 
     def show_notification(self, message, message_type="success", duration=4000):
         """Display an inline notification in #games-grid-message."""
-        show_inline_notification("games-grid-message", message, message_type, duration)
+        self.utils.show_inline_notification("games-grid-message", message, message_type, duration)
 
     def _build_games_url(self, offset: int) -> str:
         """Build the games-list request URL (pagination, sort, search, group)."""
@@ -54,7 +55,7 @@ class GamesGrid(VoteMixin):
             url += f"&search={urllib.parse.quote(self.search_query)}"
         # Scope the library to the nav-selected game group (owners who are
         # members of that group); persisted by the nav group switcher.
-        url += group_suffix()
+        url += self.utils.group_suffix()
         return url
 
     def _render_games_page(
@@ -153,7 +154,7 @@ class GamesGrid(VoteMixin):
                 counts_req.bind("complete", on_vote_counts_complete)
                 counts_req.open(
                     "GET",
-                    f"{BASE_URL}/api/v1/game-night/vote-counts?game_ids={game_ids}{group_suffix()}",
+                    f"{BASE_URL}/api/v1/game-night/vote-counts?game_ids={game_ids}{self.utils.group_suffix()}",
                     True,
                 )
                 counts_req.set_header(
@@ -412,7 +413,11 @@ class GamesGrid(VoteMixin):
             else:
                 button.textContent = original_text
                 button.disabled = False
-                error_text = req.text
+                # Show the API's "detail" text instead of the raw body.
+                try:
+                    error_text = json.loads(req.text).get("detail", req.text)
+                except Exception:  # noqa: BLE001
+                    error_text = "Unknown error"
                 self.show_notification(
                     f"Failed to update favorite. Status: {req.status}. Error: {error_text}",
                     "error",

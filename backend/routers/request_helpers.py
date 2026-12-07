@@ -1,19 +1,44 @@
-"""Shared request-parsing helpers used by multiple routers."""
+"""Shared request helpers used by multiple routers."""
+
+from decimal import Decimal
 
 from fastapi import Request
 
 
-def extract_base_url(request: Request) -> str:
-    """Reconstruct the public base URL the magic link should point at.
+class RequestHelpers:
+    """Stateless helpers shared by multiple routers.
 
-    Honours the X-Forwarded-* headers nginx sets on the /api proxy; a
-    forwarded host of localhost/127.0.0.1 (a direct dev call) falls back to
-    the request's own host with the forwarded port.
+    Project policy (owner rule 2026-12-07): no module-level (unbound)
+    functions — every function is a method on a class.  Routers hold a
+    ``RequestHelpers`` instance (``self.request_helpers``) and call these
+    through it.
     """
-    forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-    forwarded_host = request.headers.get("x-forwarded-host", request.url.hostname)
-    forwarded_port = request.headers.get("x-forwarded-port")
-    if forwarded_host and forwarded_host in ("localhost", "127.0.0.1"):
-        forwarded_host = request.url.hostname
-        return f"{forwarded_proto}://{forwarded_host}:{forwarded_port}"
-    return f"{forwarded_proto}://{forwarded_host}"
+
+    def rows_decimals_to_float(self, rows):
+        """Return a copy of database rows with Decimal values converted to float.
+
+        Response models type raw view rows as ``Dict[str, Any]``, and pydantic v2
+        serializes ``Decimal`` inside ``Any`` fields as a JSON **string** — the
+        old untyped path (jsonable_encoder) emitted a float.  The frontend formats
+        ``bgg_rating`` with ``:.1f`` (game_card.py), which raises on a str.  Only
+        ``bgg_rating`` is DECIMAL today, but the helper covers every column.
+        """
+        return [
+            {k: (float(v) if isinstance(v, Decimal) else v) for k, v in row.items()}
+            for row in rows
+        ]
+
+    def extract_base_url(self, request: Request) -> str:
+        """Reconstruct the public base URL the magic link should point at.
+
+        Honours the X-Forwarded-* headers nginx sets on the /api proxy; a
+        forwarded host of localhost/127.0.0.1 (a direct dev call) falls back to
+        the request's own host with the forwarded port.
+        """
+        forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        forwarded_host = request.headers.get("x-forwarded-host", request.url.hostname)
+        forwarded_port = request.headers.get("x-forwarded-port")
+        if forwarded_host and forwarded_host in ("localhost", "127.0.0.1"):
+            forwarded_host = request.url.hostname
+            return f"{forwarded_proto}://{forwarded_host}:{forwarded_port}"
+        return f"{forwarded_proto}://{forwarded_host}"

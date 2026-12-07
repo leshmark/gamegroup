@@ -5,7 +5,7 @@ from browser import ajax, document, timer, window
 from browser.local_storage import storage
 
 from config import BASE_URL
-from utils import group_suffix, has_authorization, rulespal_url
+from utils import Utils
 from vote_mixin import VoteMixin
 
 
@@ -16,6 +16,7 @@ class GameNight(VoteMixin):
 
     def __init__(self, current_user=None):
         self.current_user = current_user
+        self.utils = Utils()
         self._current_page = 1
         self._all_games = []  # populated when section is shown
         self._group_members = []  # populated when section is shown (attendee picker)
@@ -73,7 +74,7 @@ class GameNight(VoteMixin):
                 section[0].style.display = "none"
 
     def _has_contributor_or_admin(self):
-        return has_authorization(self.current_user, "is_contributor") or has_authorization(
+        return self.utils.has_authorization(self.current_user, "is_contributor") or self.utils.has_authorization(
             self.current_user, "is_admin"
         )
 
@@ -123,7 +124,7 @@ class GameNight(VoteMixin):
                 rows = ""
                 for g in games:
                     bgg_link = g.get("bgg_link") or ""
-                    rulespal_link = g.get("rules_link") or rulespal_url(
+                    rulespal_link = g.get("rules_link") or self.utils.rulespal_url(
                         g.get("title", "")
                     )
                     rules_link_html = (
@@ -460,7 +461,7 @@ class GameNight(VoteMixin):
         # nav-selected group persisted by the group switcher.
         req.open(
             "GET",
-            f"{BASE_URL}/api/v1/game?limit=1000&offset=0{group_suffix()}",
+            f"{BASE_URL}/api/v1/game?limit=1000&offset=0{self.utils.group_suffix()}",
             True,
         )
         req.set_header(
@@ -620,7 +621,9 @@ class GameNight(VoteMixin):
 
         def on_complete(req):
             if message_div:
-                if req.status == 200:
+                # 201 on create since the response-models change (200 tolerated
+                # for rollout safety).
+                if req.status in (200, 201):
                     message_div[0].text = "Game night session saved!"
                     message_div[0].className = "message success"
                     # Reset form
@@ -699,7 +702,7 @@ class GameNight(VoteMixin):
                     attendee_names = s.get("attendee_names") or []
                     attendees_html = ", ".join(attendee_names)
 
-                    is_admin = has_authorization(self.current_user, "is_admin")
+                    is_admin = self.utils.has_authorization(self.current_user, "is_admin")
                     delete_btn = (
                         f'<button type="button" class="game-night-delete-session-btn" '
                         f'data-session-id="{session_id}">Delete</button>'
@@ -834,7 +837,7 @@ class GameNight(VoteMixin):
         req.send()
 
     def _render_discussion_comments(self, comments, container):
-        is_admin = has_authorization(self.current_user, "is_admin")
+        is_admin = self.utils.has_authorization(self.current_user, "is_admin")
         if not comments:
             container.innerHTML = "<p class='discussion-empty'>No comments yet. Be the first to post!</p>"
             return
@@ -929,7 +932,9 @@ class GameNight(VoteMixin):
                 payload["contributor_name"] = name_el[0].value.strip()
 
         def on_complete(req):
-            if req.status == 200:
+            # 201 on create since the response-models change (200 tolerated
+            # for rollout safety).
+            if req.status in (200, 201):
                 if text_el:
                     text_el[0].value = ""
                 name_el = document.get(selector="#discussion-contributor-name")

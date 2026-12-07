@@ -26,18 +26,26 @@ _PLACEHOLDER_SECRETS = frozenset(
 )
 
 
-def get_jwt_secret() -> str:
-    """Return the configured JWT signing secret.
+class JWTConfig:
+    """JWT signing-secret access.
 
-    Raises:
-        ValueError: If JWT_PRIVATE_KEY is unset, empty, or a known
-            placeholder — a misconfigured deploy must fail loudly rather
-            than silently sign tokens with a well-known key.
+    Project policy (owner rule 2026-12-07): no module-level (unbound)
+    functions — this lives on a class and callers hold an instance
+    (``JWTConfig().get_jwt_secret()``).
     """
-    secret = os.getenv("JWT_PRIVATE_KEY", "")
-    if not secret or secret in _PLACEHOLDER_SECRETS:
-        raise ValueError(
-            "JWT_PRIVATE_KEY is not configured (or is a known placeholder); "
-            "refusing to run with a default signing secret"
-        )
-    return secret
+
+    def get_jwt_secret(self) -> str:
+        """Return the configured JWT signing secret.
+
+        Raises:
+            ValueError: If JWT_PRIVATE_KEY is unset, empty, or a known
+                placeholder — a misconfigured deploy must fail loudly rather
+                than silently sign tokens with a well-known key.
+        """
+        secret = os.getenv("JWT_PRIVATE_KEY", "")
+        if not secret or secret in _PLACEHOLDER_SECRETS:
+            raise ValueError(
+                "JWT_PRIVATE_KEY is not configured (or is a known placeholder); "
+                "refusing to run with a default signing secret"
+            )
+        return secret

@@ -1,7 +1,7 @@
 import jwt
 from fastapi import Depends, Header, HTTPException
 
-from jwt_config import JWT_PAYLOAD_VERSION, get_jwt_secret
+from jwt_config import JWT_PAYLOAD_VERSION, JWTConfig
 
 
 class AuthDependencies:
@@ -10,7 +10,7 @@ class AuthDependencies:
     def __init__(self):
         # No default: startup fails loudly if JWT_PRIVATE_KEY is missing
         # (see jwt_config), so the secret is guaranteed here.
-        self.jwt_secret = get_jwt_secret()
+        self.jwt_secret = JWTConfig().get_jwt_secret()
         self.jwt_algorithm = "HS256"
 
     def verify_jwt_token(self, token: str) -> dict:
