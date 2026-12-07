@@ -765,15 +765,16 @@ skinparam linetype polyline
         + create_games_table(): void
         + create_games_json_table(): void
         + create_users_table(): void
-        + Initialize_users_table(): void
+        - _parse_initial_users(): list
+        + initialize_users_table(): void
         + create_game_votes_table(): void
         + create_game_night_sessions_table(): void
         + create_game_night_comments_table(): void
         + create_game_groups_table(): void
-        + Initialize_game_groups_table(): void
+        + initialize_game_groups_table(): void
         + get_default_game_group_external_id(): str
         + create_game_group_users_table(): void
-        + Initialize_game_group_users_table(default_group_external_id): void
+        + initialize_game_group_users_table(default_group_external_id): void
         + create_games_users_table(): void
         + create_games_with_users_view(): void
         + create_users_with_authorizations_view(): void
@@ -1025,46 +1026,6 @@ rectangle "Authentication / Authorization" as auth_rect {
     }
 }
 
-rectangle "Game Library (shared, NOT group-scoped)" as games_rect {
-    entity "games" {
-        * external_id : UUID <<PK, uuidv7>>
-        --
-        * title : VARCHAR(255)
-        * min_players : INTEGER
-        * max_players : INTEGER
-        description : TEXT
-        short_description : VARCHAR(2000)
-        tags : TEXT[]
-        image_url : VARCHAR(25000)
-        bgg_link : VARCHAR(500)
-        rules_link : VARCHAR(500)
-        bgg_rating : DECIMAL(3,2)
-        last_played_at : TIMESTAMPTZ
-        created_at : TIMESTAMPTZ
-        updated_at : TIMESTAMPTZ
-    }
-
-    entity "games_users" as games_users {
-        * game_external_id : UUID <<PK, soft link>>
-        * user_email : VARCHAR(255) <<PK, soft link>>
-        * role : VARCHAR(32) <<PK, CHECK owner / contributor / favorite>>
-        --
-        created_at : TIMESTAMPTZ
-    }
-    ' note right of games_users
-    '     idx: user_email, (game_external_id, role).
-    ' end note
-
-    entity "games_json" {
-        * external_id : UUID <<PK, uuidv7>>
-        --
-        * bgg_id : INTEGER <<UNIQUE>>
-        * title : VARCHAR(255)
-        * json_data : TEXT
-        created_at : TIMESTAMPTZ
-        updated_at : TIMESTAMPTZ
-    }
-}
 
 rectangle "Game Groups & Game Night (scoped per group)" as game_groups_rect {
     entity "game_groups" {
@@ -1142,6 +1103,46 @@ rectangle "Game Groups & Game Night (scoped per group)" as game_groups_rect {
     }
 }
 
+rectangle "Game Library (shared, NOT group-scoped)" as games_rect {
+    entity "games" {
+        * external_id : UUID <<PK, uuidv7>>
+        --
+        * title : VARCHAR(255)
+        * min_players : INTEGER
+        * max_players : INTEGER
+        description : TEXT
+        short_description : VARCHAR(2000)
+        tags : TEXT[]
+        image_url : VARCHAR(25000)
+        bgg_link : VARCHAR(500)
+        rules_link : VARCHAR(500)
+        bgg_rating : DECIMAL(3,2)
+        last_played_at : TIMESTAMPTZ
+        created_at : TIMESTAMPTZ
+        updated_at : TIMESTAMPTZ
+    }
+
+    entity "games_users" as games_users {
+        * game_external_id : UUID <<PK, soft link>>
+        * user_email : VARCHAR(255) <<PK, soft link>>
+        * role : VARCHAR(32) <<PK, CHECK owner / contributor / favorite>>
+        --
+        created_at : TIMESTAMPTZ
+    }
+    ' note right of games_users
+    '     idx: user_email, (game_external_id, role).
+    ' end note
+
+    entity "games_json" {
+        * external_id : UUID <<PK, uuidv7>>
+        --
+        * bgg_id : INTEGER <<UNIQUE>>
+        * title : VARCHAR(255)
+        * json_data : TEXT
+        created_at : TIMESTAMPTZ
+        updated_at : TIMESTAMPTZ
+    }
+}
 auth_rect-[hidden]-games_rect
 games_rect-[hidden]-game_groups_rect
 
@@ -1153,14 +1154,14 @@ users }o....o{ game_votes : "email → user_email"
 users }o....o{ game_night_sessions : "email → logged_by"
 users }o....o{ game_night_sessions : "email → attendees[]"
 users }o....o{ game_night_comments : "email → author_email"
-games }o....o{ games_users : "external_id → game_external_id"
+games }o.u..o{ games_users : "external_id → game_external_id"
 games }o....o{ game_votes : "external_id → game_external_id"
 games ||....o{ game_night_sessions : "external_id → games_played[]"
 games_json }o....o| games : "bgg_id / title (BGG identity)"
-game_groups }o....o{ game_group_users : "external_id → game_group_external_id"
-game_groups }o....o{ game_votes : "external_id → game_group_external_id"
+game_groups }o.r...o{ game_group_users : "external_id → game_group_external_id"
+game_groups }o.u...o{ game_votes : "external_id → game_group_external_id"
 game_groups }o....o{ game_night_sessions : "external_id → game_group_external_id"
-game_groups }o....o{ game_night_comments : "external_id → game_group_external_id"
+game_groups }o.u...o{ game_night_comments : "external_id → game_group_external_id"
 
 ' note bottom of games
 '   external_id : UUID (uuidv7) is the sole primary
@@ -1182,7 +1183,7 @@ game_groups }o....o{ game_night_comments : "external_id → game_group_external_
 4. **`games_users` holds every game↔user association** — one row per (game, user, role) with role `owner` / `contributor` / `favorite` (`CHECK chk_games_users_role`); `games` itself has no user columns. The `games_with_users` VIEW exposes the API shape (`g.*` + scalar `owner`, `contributors TEXT[]`, `favorited_by TEXT[]`, scalar `contributor_email`) and adds `owner_email` (the owner resolved to a real email via `users`, since `games_users` historically stores usernames with case drift) so the group-scoped library filter (`GET /api/v1/game?game_group_id=...` → `owner_email IN <group member emails>`) can match membership; reads (grid, search, CSV) go through the view, writes go to `games` + `games_users` via `replace_games_users_role` / `add_games_users_contributor`.
 5. **`game_votes` uniqueness is enforced** by `idx_game_votes_group_user_game UNIQUE(game_group_external_id, user_email, game_external_id)`; `vote_service._add_vote` upserts on that key (refreshing `created_at`) instead of inserting a duplicate.
 6. **`games.next_play_vote_count` does not exist** — the Play Next count is computed from `game_votes` at query time.
-7. **`users` is seeded** with the three default accounts in `Initialize_users_table()`, their Default-group memberships (with authorizations) in `Initialize_game_group_users_table()` — where `is_groups_admin` is seeded for `marklesh@yahoo.com` only, and the "Default" `game_groups` row is seeded by `Initialize_game_groups_table()`; `auth_links` holds one-time magic-link tokens with `expires_at` / `used` flags, and `users.pin_hash` backs the reusable-link + PIN login path.
+7. **`users` seeding is env-driven, not hardcoded** (owner TODO 2026-12-06): the accounts live in **`INITIAL_USERS`** in `.env.<environment>` (gitignored; format `email:username:role,role` entries separated by `;`, roles from `is_viewer` / `is_contributor` / `is_admin` / `is_groups_admin`, documented in `.env.example` and passed to the backend by `compose.yml`). `initialize_users_table()` seeds the `users` rows (email + username) and `initialize_game_group_users_table()` seeds their Default-group membership rows carrying exactly those authorizations (including `is_groups_admin` where listed); an unset/empty variable means no user seeding at all. The "Default" `game_groups` row is still seeded by name via `initialize_game_groups_table()`; `auth_links` holds one-time magic-link tokens with `expires_at` / `used` flags, and `users.pin_hash` backs the reusable-link + PIN login path.
 8. **All timestamps are `TIMESTAMPTZ`** and `external_id` (`uuidv7()`) is the sole primary key of every entity table; the junction tables (`games_users`, `game_group_users`) use composite natural PKs with no surrogate key.
 
 ### Code Review — 2026-12-03 (suggestions pending manual review)
@@ -1213,6 +1214,11 @@ All six items in this subsection were approved and implemented on 2026-12-03. Th
 - [ ] TODO: Unit Testing - add unit tests for the backend services and routers to ensure proper functionality and prevent regressions
 - [ ] TODO: Unit Testing - add unit tests for the frontend components to ensure they render correctly and handle user interactions as expected
 ##### Completed
+- [x] TODO: Move initial user seeding to a .env file or a separate script to avoid hardcoding sensitive information in the codebase. Resolved 2026-12-06 (branch `feature/seed-users-env`) — chose the **.env** route over a separate script: it matches the existing config pattern (`JWT_PRIVATE_KEY`, `CONTACT_EMAIL`), keeps the startup seeding idempotent, and keeps fresh-install admin bootstrap automatic:
+    - `backend/db_definition.py`: the hardcoded account (`users` row + full-authorization Default-group membership) is gone. `initialize_users_table()` and `initialize_game_group_users_table()` now seed from the **`INITIAL_USERS`** env var via the new `_parse_initial_users()` helper — entries `email:username:role,role` separated by `;`; role names outside `_SEEDABLE_AUTHORIZATIONS` (`is_viewer` / `is_contributor` / `is_admin` / `is_groups_admin`) are dropped with a warning, malformed entries are skipped with a warning, and unset/empty skips seeding entirely (logged). The authorizations string keeps the comma-joined form the DB/JWT consume, and membership authorizations are still rewritten on every startup (same semantics as before, now env-sourced).
+    - `compose.yml`: backend environment gains `INITIAL_USERS: ${INITIAL_USERS:-}`; format documented in `.env.example`. The real value (owner account + full roles) was added only to the gitignored `.env.dev` / `.env.prod` (local-only files).
+    - Docs: ERD note 7 rewritten — it still described "three default accounts" hardcoded in `Initialize_users_table()` and named the personal email — now describes the env-driven seeding with snake_case method names; the `DatabaseDefinition` class diagram's stale PascalCase method names (left from the 2026-12-05 rename) fixed and `_parse_initial_users()` added.
+    - Verified on dev: backend container recreated with the new env; startup logs show `Initialized 1 users successfully` and `Initialized 1 game group memberships successfully` with no warnings; grep for the old hardcoded email across `backend/` is empty; backend ruff unchanged (1 pre-existing RUF013 in `group_id_validator.py`, not a touched file). Prod deploy needs `make ENVIRONMENT=prod build && up` (backend `.py` baked into the image; the compose/env change needs a recreate) — and `.env.prod` already carries the value on the deploy host.
 - [x] TODO: New feature for a quick vote selection and button just below the Requested Games header on the Game Night screen. It should be a simple dropdown that contains all the games visible in the game library (scoped to the current group) and a vote toggle button. Resolved 2026-12-06 (branch `feature/quick-vote-dropdown`):
     - `frontend/index.html`: new `#quick-vote-row` directly under the Requested Games `<h3>` — label, `#quick-vote-select` dropdown, and `#quick-vote-btn` reusing the existing `game-card-next-play-vote-btn` styling (incl. the green `voted` state).
     - `frontend/game_night.py`: the dropdown is fed from the **existing** group-scoped library fetch (`_load_all_games_for_dropdown` → `GET /api/v1/game?limit=1000&offset=0&game_group_id=…` — exactly the games visible in the current group's library, member-filtered), sorted by title (`_render_quick_vote_select`). Selecting a game (`_handle_quick_vote_change`) stamps the button's `data-game-id` and shows the game's live vote state via `GET /game/{id}/vote` (`_refresh_quick_vote_state`, success path reuses `VoteMixin._update_vote_button`); the button click delegates to `VoteMixin.toggle_vote` — the same status-fetch → toggle-POST → refresh flow as the library/requested-games vote buttons — and the `on_votes_changed` hook (fired by both the quick-vote button and the row-item buttons) now refreshes the voters line **and reloads the requested-games table**, so counts and ordering track every vote (owner request mid-PR; checked checkboxes in the table are cleared by that reload). The row is hidden unless `is_contributor`/`is_admin`, matching vote-button gating elsewhere. `load()` re-runs whenever the section is shown or the log form opens, so the change/click handlers bind once via a `_quick_vote_bound` flag (static widgets, unlike the innerHTML-rebuilt table rows), and `_reset_quick_vote_button` re-disables/re-labels the button whenever the dropdown options are rebuilt.
