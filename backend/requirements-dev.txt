@@ -1,0 +1,5 @@
+# Test-only dependencies (installed on demand by `make test`; never baked
+# into the backend image).  httpx must stay <0.28: starlette 0.27's
+# TestClient is incompatible with the 0.28 transport changes.
+pytest==8.3.4
+httpx>=0.24,<0.28
