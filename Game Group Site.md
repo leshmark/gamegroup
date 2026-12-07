@@ -1204,6 +1204,7 @@ All six items in this subsection were approved and implemented on 2026-12-03. Th
 ### TODOs
 ##### Functionality
 - [ ] TODO: Add join functionality to database service
+- [ ] TODO: New feature for a quick vote selection and button just below the Requested Games header on the Game Night screen. It should be a simple dropdown that contains all the games visible in the game library (scoped to the current group) and a vote toggle button.
 ##### Security
 - [ ] TODO: Ensure post-quantum crypto such as X25519MLKEM768 is used for all cryptography, including JWT signing and magic link generation. The current `HS256` symmetric signing is not post-quantum secure.
 ##### Deployment/Configuration
