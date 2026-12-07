@@ -48,6 +48,9 @@ services:
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set in .env.<environment>}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      # Initial accounts seeded at startup: "email:username:role,role;...".
+      # Empty/unset = no user seeding (see backend/db_definition.py).
+      INITIAL_USERS: ${INITIAL_USERS:-}
       # FlareSolverr proxy used by the BGG scraper to solve Cloudflare challenges
       FLARESOLVERR_ENABLED: ${FLARESOLVERR_ENABLED:-true}
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-http://flaresolverr:8191/v1}
