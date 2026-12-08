@@ -150,9 +150,9 @@ class GameNightRouter:
         @router.post("/discussion", status_code=201, response_model=CommentCreateResponse)
         def post_discussion_comment(
             comment: GameNightCommentCreate,
-            current_user: dict = Depends(require_viewer),
+            current_user: dict = Depends(require_contributor),
         ):
-            """Post a comment to the upcoming game night discussion (viewer access required)"""
+            """Post a comment to the upcoming game night discussion (contributor access required)"""
             return self._post_discussion_comment(comment, current_user)
 
         @router.delete(
@@ -530,7 +530,7 @@ class GameNightRouter:
                 display_name = username or author_email
 
             group_id = self.group_id_validator.validate_group_id_or_default(comment.game_group_id)
-            self.auth_dependencies.require_group_viewer(current_user, group_id)
+            self.auth_dependencies.require_group_contributor(current_user, group_id)
             data_fields = {
                 "comment_text": comment.comment_text.strip(),
                 "author_email": author_email,
