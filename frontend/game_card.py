@@ -87,9 +87,13 @@ class GameCard:
         if self.game["min_players"] != self.game["max_players"]:
             players += f"-{self.game['max_players']}"
 
-        # Delete button for admins
+        # Delete button for group admins — DELETE /game/{id} requires
+        # is_groups_admin exactly (is_admin manages users, not the catalog).
+        can_delete_game = self.utils.has_authorization(
+            self.current_user, "is_groups_admin"
+        )
         delete_button_html = ""
-        if "is_admin" in self.authorizations:
+        if can_delete_game:
             delete_icon = "🗑️"
             delete_button_html = f'''
             <button class="game-card-delete-btn" data-game-id="{self.game["external_id"]}" title="Delete game">
@@ -157,7 +161,7 @@ class GameCard:
                         <div class="game-card-actions">
                              {next_play_vote_html if "is_contributor" in self.authorizations else ""} 
                              {favorite_html if "is_contributor" in self.authorizations else ""} 
-                             {delete_button_html if "is_admin" in self.authorizations else ""}
+                             {delete_button_html if can_delete_game else ""}
                         </div>
                 </div>
                 <div class="game-card-back">

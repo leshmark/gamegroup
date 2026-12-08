@@ -21,7 +21,7 @@ GAMES_PAGE = """
 
 
 class TestGamesGrid:
-    FULL_USER = ["is_viewer", "is_contributor", "is_admin"]
+    FULL_USER = ["is_viewer", "is_contributor", "is_admin", "is_groups_admin"]
 
     @staticmethod
     def game_dict(**overrides):
