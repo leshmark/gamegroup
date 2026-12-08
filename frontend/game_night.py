@@ -826,9 +826,14 @@ class GameNight(VoteMixin):
                 self._render_discussion_comments(comments, list_container[0])
             else:
                 list_container[0].innerHTML = "<p>Failed to load comments.</p>"
-            # Render the post form after loading comments
+            # Render the post form after loading comments (contributors and above only)
             if form_container:
-                self._render_discussion_form(form_container[0])
+                if self._has_contributor_or_admin():
+                    self._render_discussion_form(form_container[0])
+                else:
+                    form_container[0].innerHTML = (
+                        "<p class='discussion-empty'>Only contributors can post in the discussion.</p>"
+                    )
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)

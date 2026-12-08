@@ -594,12 +594,19 @@ class TestDiscussionComments:
         assert len(self.h.requests) == before + 2
         assert self.h.request(-1).url == "http://api.test/api/v1/game-night/discussion"
 
+    def test_viewer_sees_no_form_only_readonly_notice(self):
+        self.load_discussion(user=FakeUser(authorizations=VIEWER))
+        assert self.h.get("#discussion-form") is None
+        assert "Only contributors can post in the discussion." in self.h.text(
+            "#game-night-discussion-form"
+        )
+
     def test_guest_gets_contributor_name_field(self):
-        self.load_discussion(user=FakeUser(username="GameGroupGuest-7"))
+        self.load_discussion(user=FakeUser(username="GameGroupGuest-7", authorizations=CONTRIBUTOR))
         assert self.h.get("#discussion-contributor-name") is not None
 
     def test_member_form_has_no_name_field(self):
-        self.load_discussion(user=FakeUser(username="Ada"))
+        self.load_discussion(user=FakeUser(username="Ada", authorizations=CONTRIBUTOR))
         assert self.h.get("#discussion-contributor-name") is None
 
     def test_is_guest_case_insensitive(self):
@@ -641,7 +648,7 @@ class TestDiscussionPosting:
 
     def test_guest_payload_includes_contributor_name(self):
         self.h.setup()
-        gn = self.GameNight(current_user=FakeUser(username="GameGroupGuest-7"))
+        gn = self.GameNight(current_user=FakeUser(username="GameGroupGuest-7", authorizations=CONTRIBUTOR))
         gn._load_discussion()
         self.h.respond(200, {"comments": []})
         self.h.set_value("#discussion-comment-text", "hi")

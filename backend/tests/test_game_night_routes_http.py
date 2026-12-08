@@ -246,7 +246,7 @@ class TestDiscussionHttp:
         r = self.client.post(
             "/api/v1/game-night/discussion",
             json={"comment_text": "  Bringing chips  "},
-            headers=self.harness.headers_for(Emails.VIEWER),
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
         )
         assert r.status_code == 201
         comment_id = r.json()["comment_id"]
@@ -254,15 +254,24 @@ class TestDiscussionHttp:
             c for c in self.fake.rows("game_night_comments") if c["external_id"] == comment_id
         )
         assert row["comment_text"] == "Bringing chips"  # stripped
-        assert row["display_name"] == "View User"
-        assert row["author_email"] == Emails.VIEWER
+        assert row["display_name"] == "Contrib User"
+        assert row["author_email"] == Emails.CONTRIBUTOR
+
+    def test_post_comment_requires_contributor(self):
+        r = self.client.post(
+            "/api/v1/game-night/discussion",
+            json={"comment_text": "viewers cannot post"},
+            headers=self.harness.headers_for(Emails.VIEWER),
+        )
+        assert r.status_code == 403
+        assert "Contributor access required" in r.json()["detail"]
 
     def test_guest_gets_anonymous_display_name(self):
         guest = TokenFactory.mint(
             "guest-7@example.com",
             "GameGroupGuest-7",
-            ["is_viewer"],
-            {Ids.DEFAULT_GROUP: ["is_viewer"]},
+            ["is_viewer", "is_contributor"],
+            {Ids.DEFAULT_GROUP: ["is_viewer", "is_contributor"]},
         )
         r = self.client.post(
             "/api/v1/game-night/discussion",
@@ -277,8 +286,8 @@ class TestDiscussionHttp:
         guest = TokenFactory.mint(
             "guest-8@example.com",
             "GameGroupGuest-8",
-            ["is_viewer"],
-            {Ids.DEFAULT_GROUP: ["is_viewer"]},
+            ["is_viewer", "is_contributor"],
+            {Ids.DEFAULT_GROUP: ["is_viewer", "is_contributor"]},
         )
         r = self.client.post(
             "/api/v1/game-night/discussion",
@@ -292,9 +301,10 @@ class TestDiscussionHttp:
         r = self.client.post(
             "/api/v1/game-night/discussion",
             json={"comment_text": "nope", "game_group_id": Ids.OTHER_GROUP},
-            headers=self.harness.headers_for(Emails.VIEWER),
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
         )
         assert r.status_code == 403
+        assert "this game group" in r.json()["detail"]
 
     def test_admin_deletes_comment(self):
         self.fake.queue_sql([(Ids.DEFAULT_GROUP,)], [(Ids.COMMENT_1,)])
