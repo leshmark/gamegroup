@@ -21,6 +21,11 @@ class GameNight(VoteMixin):
         self._all_games = []  # populated when section is shown
         self._group_members = []  # populated when section is shown (attendee picker)
         self._quick_vote_bound = False  # static quick-vote widgets bind once
+        self._select_all_bound = False  # static header checkbox binds once
+        # Game ids whose "played" checkbox is ticked; survives every table
+        # rebuild and clears only on a full page refresh (new instance) or when
+        # Populate from Votes consumes the selection.
+        self._checked_game_ids = set()
 
     @staticmethod
     def _utc_string_to_local(dt_string):
@@ -64,6 +69,7 @@ class GameNight(VoteMixin):
         self._show_hide_log_play_button()
         self._load_discussion()
         self._bind_quick_vote()
+        self._bind_select_all()
 
     def _show_hide_log_play_button(self):
         section = document.get(selector="#game-night-form-panel")
@@ -120,6 +126,7 @@ class GameNight(VoteMixin):
                     container[
                         0
                     ].innerHTML = "<tr><td colspan='5'>No votes yet.</td></tr>"
+                    self._sync_select_all()
                     return
                 rows = ""
                 for g in games:
@@ -176,12 +183,14 @@ class GameNight(VoteMixin):
                 if is_contributor:
                     for btn in document.select(".requested-game-vote-btn"):
                         btn.bind("click", self.toggle_vote)
+                self._restore_requested_checks()
             else:
                 container[
                     0
                 ].innerHTML = (
                     "<tr><td colspan='5'>Failed to load requested games.</td></tr>"
                 )
+                self._sync_select_all()
 
         req = ajax.Ajax()
         req.bind("complete", on_complete)
@@ -197,6 +206,52 @@ class GameNight(VoteMixin):
         with every vote, cast from a row button or the quick-vote button."""
         self._load_voters()
         self._load_requested_games()
+
+    # ---- checkbox persistence + select all/clear all ---------------------- #
+
+    def _bind_select_all(self):
+        """Wire the header select all/clear all checkbox. load() runs
+        repeatedly; the static header element must not accumulate handlers."""
+        select_all = document.get(selector="#requested-games-select-all")
+        if not select_all or self._select_all_bound:
+            return
+        select_all[0].bind("change", self._handle_select_all)
+        self._select_all_bound = True
+
+    def _restore_requested_checks(self):
+        """After a table rebuild, re-tick the rows saved in _checked_game_ids
+        and bind each row's change handler so ticks persist across rebuilds."""
+        for cb in document.select(".requested-game-check"):
+            cb.checked = cb.attrs["data-game-id"] in self._checked_game_ids
+            cb.bind("change", self._handle_requested_check)
+        self._sync_select_all()
+
+    def _handle_requested_check(self, event):
+        game_id = event.target.attrs["data-game-id"]
+        if event.target.checked:
+            self._checked_game_ids.add(game_id)
+        else:
+            self._checked_game_ids.discard(game_id)
+        self._sync_select_all()
+
+    def _handle_select_all(self, event):
+        checked = event.target.checked
+        for cb in document.select(".requested-game-check"):
+            cb.checked = checked
+            game_id = cb.attrs["data-game-id"]
+            if checked:
+                self._checked_game_ids.add(game_id)
+            else:
+                self._checked_game_ids.discard(game_id)
+
+    def _sync_select_all(self):
+        """Header checkbox reflects the rows: checked only when the table has
+        rows and every one of them is ticked."""
+        select_all = document.get(selector="#requested-games-select-all")
+        if not select_all:
+            return
+        boxes = document.select(".requested-game-check")
+        select_all[0].checked = bool(boxes) and all(cb.checked for cb in boxes)
 
     # ------------------------------------------------------------------ #
     # Quick vote – dropdown + toggle button below the Requested Games     #
@@ -590,6 +645,12 @@ class GameNight(VoteMixin):
                 game_title = cb.attrs["data-game-title"]
                 self._add_selected_game(game_id, game_title)
         self._update_game_select("")
+        # The checked state has been consumed by the form — clear it (the only
+        # other reset is a full page refresh, which builds a new GameNight).
+        self._checked_game_ids.clear()
+        for cb in document.select(".requested-game-check"):
+            cb.checked = False
+        self._sync_select_all()
 
     def _handle_submit(self, event):
         event.preventDefault()

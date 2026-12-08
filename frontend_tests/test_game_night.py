@@ -202,6 +202,100 @@ class TestRequestedGamesTable:
         assert strong is not None and strong.text == "3"
 
 
+class TestRequestedGamesCheckboxPersistence:
+    """Selection survives every table rebuild (votes, section re-show, log
+    form); it clears only on Populate from Votes or a full page refresh."""
+
+    def setup_method(self):
+        self.h = Harness()
+        self.h.setup()
+        from game_night import GameNight
+
+        self.GameNight = GameNight
+
+        self.gn = self.GameNight(current_user=FakeUser(authorizations=CONTRIBUTOR))
+        self.gn._bind_select_all()  # load() does this in the app
+
+    def load_rows(self, games=None):
+        self.gn._load_requested_games()
+        self.h.respond(200, {"games": games if games is not None else [CATAN, AZUL]})
+
+    def test_ticked_row_survives_rebuild(self):
+        self.load_rows()
+        self.h.set_checked('.requested-game-check[data-game-id="g-1"]')
+        self.h.change('.requested-game-check[data-game-id="g-1"]')
+        self.load_rows()  # what on_votes_changed / load() triggers
+        assert self.h.get('.requested-game-check[data-game-id="g-1"]').checked is True
+        assert self.h.get('.requested-game-check[data-game-id="g-2"]').checked is False
+
+    def test_unchecking_persists_across_rebuild(self):
+        self.load_rows()
+        self.h.set_checked('.requested-game-check[data-game-id="g-1"]')
+        self.h.change('.requested-game-check[data-game-id="g-1"]')
+        self.h.set_checked('.requested-game-check[data-game-id="g-1"]', False)
+        self.h.change('.requested-game-check[data-game-id="g-1"]')
+        self.load_rows()
+        assert self.h.get('.requested-game-check[data-game-id="g-1"]').checked is False
+
+    def test_row_change_handlers_bind_each_rebuild(self):
+        self.load_rows()
+        self.load_rows()  # fresh elements — one handler each, not two
+        cb = self.h.get('.requested-game-check[data-game-id="g-1"]')
+        assert len(cb.handlers_for("change")) == 1
+
+    def test_select_all_checks_every_row(self):
+        self.load_rows()
+        self.h.set_checked("#requested-games-select-all")
+        self.h.change("#requested-games-select-all")
+        assert all(cb.checked for cb in self.h.all(".requested-game-check"))
+        assert self.gn._checked_game_ids == {"g-1", "g-2"}
+
+    def test_select_all_uncheck_clears_every_row(self):
+        self.load_rows()
+        self.h.set_checked("#requested-games-select-all")
+        self.h.change("#requested-games-select-all")
+        self.h.set_checked("#requested-games-select-all", False)
+        self.h.change("#requested-games-select-all")
+        assert all(not cb.checked for cb in self.h.all(".requested-game-check"))
+        assert self.gn._checked_game_ids == set()
+
+    def test_select_all_checked_only_when_all_rows_ticked(self):
+        self.load_rows()
+        assert self.h.get("#requested-games-select-all").checked is False
+        self.h.set_checked('.requested-game-check[data-game-id="g-1"]')
+        self.h.change('.requested-game-check[data-game-id="g-1"]')
+        assert self.h.get("#requested-games-select-all").checked is False
+        self.h.set_checked('.requested-game-check[data-game-id="g-2"]')
+        self.h.change('.requested-game-check[data-game-id="g-2"]')
+        assert self.h.get("#requested-games-select-all").checked is True
+
+    def test_empty_table_leaves_select_all_unchecked(self):
+        self.load_rows()
+        self.h.set_checked("#requested-games-select-all")
+        self.h.change("#requested-games-select-all")
+        self.load_rows(games=[])
+        assert self.h.get("#requested-games-select-all").checked is False
+
+    def test_select_all_binds_once_across_loads(self):
+        self.gn.load()
+        self.gn.load()
+        assert len(self.h.get("#requested-games-select-all").handlers_for("change")) == 1
+
+    def test_populate_from_votes_clears_the_selection(self):
+        self.gn._render_log_form()
+        self.load_rows()
+        self.h.set_checked('.requested-game-check[data-game-id="g-1"]')
+        self.h.change('.requested-game-check[data-game-id="g-1"]')
+        self.h.click("#populate-from-votes-btn")
+        data = json.loads(self.h.get("#games-played-data").value)
+        assert data == [{"id": "g-1", "title": "Catan"}]
+        assert all(not cb.checked for cb in self.h.all(".requested-game-check"))
+        assert self.gn._checked_game_ids == set()
+        assert self.h.get("#requested-games-select-all").checked is False
+        self.load_rows()  # still empty after the next rebuild
+        assert all(not cb.checked for cb in self.h.all(".requested-game-check"))
+
+
 class TestQuickVote:
     def setup_method(self):
         self.h = Harness()
