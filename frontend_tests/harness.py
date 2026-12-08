@@ -117,7 +117,13 @@ class Page:
         <div id="game-night-form-container"></div>
       </div>
       <div id="requested-games-voters"></div>
-      <table><tbody id="requested-games-body"></tbody></table>
+      <table>
+        <thead><tr>
+          <th><input type="checkbox" id="requested-games-select-all"></th>
+          <th></th><th>Players</th><th>BGG Rating</th><th>Votes</th>
+        </tr></thead>
+        <tbody id="requested-games-body"></tbody>
+      </table>
       <div id="quick-vote-row">
         <select id="quick-vote-select"></select>
         <button id="quick-vote-btn">Vote +/-</button>
