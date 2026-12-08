@@ -448,14 +448,20 @@ class UserAdmin:
             <button id="add-existing-user-btn" class="submit-btn">Add Existing User to Group</button>
             <button id="remove-from-group-btn" class="submit-btn">Remove Selected from Group</button>
 """
-        table_html += """
-            </tbody>
-        </table>
-        <div class="user-actions">""" + membership_buttons + """
+        # User CRUD hits /admin/user endpoints, which require is_admin —
+        # groups-admin-only users get no user mutation controls.
+        user_crud_buttons = ""
+        if self.has_authorization("is_admin"):
+            user_crud_buttons = """
             <button id="add-user-btn" class="submit-btn">Add User</button>
             <button id="delete-selected-users-btn" class="submit-btn">Delete Selected</button>
             <button id="update-auth-btn" class="submit-btn">Update Authorizations</button>
             <button id="get-magic-link-btn" class="submit-btn">Get Login Link</button>
+"""
+        table_html += """
+            </tbody>
+        </table>
+        <div class="user-actions">""" + membership_buttons + user_crud_buttons + """
         </div>
         """
         return table_html
@@ -866,6 +872,10 @@ class UserAdmin:
                 self.render_group_selector()
             else:
                 self.show_notification("Failed to load game groups.", "error")
+                # Render the (empty) selector anyway so the static group
+                # buttons get shown/hidden per role even when the list read
+                # was forbidden (groups-admin-only users can still manage).
+                self.render_group_selector()
             self.load_users()
 
         req = ajax.Ajax()

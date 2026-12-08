@@ -562,6 +562,18 @@ class TestUserAdmin:
         assert len(self.h.requests) == 3
         assert self.h.request(1).url == "http://api.test/api/v1/admin/user"
 
+    def test_non_200_groups_still_gates_static_group_buttons_by_role(self):
+        # A groups-admin-only user gets a 403 on the group list read, but the
+        # empty selector must still render so the static group buttons (their
+        # working mutations) are shown — not left in the raw index.html state.
+        self.admin.current_user = FakeUser(authorizations=["is_groups_admin"])
+        self.admin.load_game_groups()
+        self.h.respond(403, index=0)
+        assert self.h.get("#group-select").innerHTML == ""
+        assert self.h.style("#new-group-btn") == ""
+        assert self.h.style("#edit-group-btn") == ""
+        assert self.h.style("#delete-group-btn") == ""
+
     def test_plain_admin_gets_hidden_group_buttons_and_no_membership_buttons(self):
         self.admin.current_user = FakeUser(authorizations=["is_admin"])
         # Pin: exact-membership again — having "is_admin" does NOT grant the
@@ -581,6 +593,20 @@ class TestUserAdmin:
         self.load_users_with([Rows.user()])
         assert self.h.get("#add-existing-user-btn") is not None
         assert self.h.get("#remove-from-group-btn") is not None
+
+    def test_user_crud_buttons_require_is_admin(self):
+        # Pin: Add User / Delete Selected / Update Authorizations / Get Login
+        # Link hit /admin/user endpoints that require is_admin — a
+        # groups-admin-only user gets no user mutation controls at all.
+        self.admin.current_user = FakeUser(authorizations=["is_groups_admin"])
+        self.fire_group_load([Rows.group()])
+        self.load_users_with([Rows.user()])
+        assert self.h.get("#add-user-btn") is None
+        assert self.h.get("#delete-selected-users-btn") is None
+        assert self.h.get("#update-auth-btn") is None
+        assert self.h.get("#get-magic-link-btn") is None
+        # …while their group membership buttons stay available.
+        assert self.h.get("#add-existing-user-btn") is not None
 
     # -- group form: create / edit -------------------------------------------------------
 

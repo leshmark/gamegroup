@@ -174,8 +174,12 @@ class Navigation:
                 login_container[0].style.display = "none"
 
                 # Show navigation items based on authorizations
+                # Admin panel needs either role: is_admin manages users,
+                # is_groups_admin manages game groups (see backend matrix).
                 self.set_element_visibility(
-                    "admin_nav", self.has_authorization("is_admin")
+                    "admin_nav",
+                    self.has_authorization("is_admin")
+                    or self.has_authorization("is_groups_admin"),
                 )
                 is_viewer_or_contrib = self.has_authorization(
                     "is_contributor"
@@ -204,9 +208,11 @@ class Navigation:
             if hash_value == "about":
                 target[0].style.display = "block"
 
-            # Load admin users when admin section is shown
+            # Load admin data when admin section is shown (either admin role)
             if hash_value == "admin":
-                if self.has_authorization("is_admin"):
+                if self.has_authorization("is_admin") or self.has_authorization(
+                    "is_groups_admin"
+                ):
                     target[0].style.display = "block"
                     self.user_admin.load_game_groups()
                 else:

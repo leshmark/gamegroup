@@ -87,11 +87,12 @@ class TestNavigation:
         assert req.method == "GET"
         assert req.url.endswith("/api/v1/auth/game-group")
 
-    def test_admin_nav_requires_exact_is_admin_token(self):
-        # Pin (matches the utils.has_authorization membership rule):
-        # is_groups_admin alone does NOT reveal the admin nav item.
+    def test_admin_nav_shown_for_either_admin_role(self):
+        # Pin (backend matrix): is_admin manages users and is_groups_admin
+        # manages groups — either role alone reveals the admin nav item.
+        # Viewers/contributors stay hidden (pinned elsewhere).
         self.go("#about", FakeUser(authorizations=["is_groups_admin"]))
-        assert self.h.style("#admin_nav") == "none"
+        assert self.h.style("#admin_nav") == "block"
         self.make_nav(FakeUser(authorizations=["is_admin"]))
         self.h.window.location.hash = "#about"
         self.nav.update_navigation()
@@ -211,6 +212,14 @@ class TestNavigation:
 
     def test_admin_section_loads_groups_for_admin(self):
         self.go("#admin", FakeUser(authorizations=["is_admin"]))
+        assert self.h.style("#admin") == "block"
+        assert self.admin_stub.calls == ["load_game_groups"]
+
+    def test_admin_section_opens_for_groups_admin(self):
+        # A groups-admin-only user can open the panel (their group mutations
+        # work); per-role control gating happens inside UserAdmin.
+        self.go("#admin", FakeUser(authorizations=["is_groups_admin"]))
+        assert self.h.window.location.hash == "#admin"
         assert self.h.style("#admin") == "block"
         assert self.admin_stub.calls == ["load_game_groups"]
 

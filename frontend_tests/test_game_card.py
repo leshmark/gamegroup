@@ -81,12 +81,14 @@ class TestGameCard:
         assert "game-card-next-play-vote-btn" not in html
         assert "game-card-favorite-btn" not in html
 
-    def test_delete_button_only_for_exact_is_admin(self):
-        # Pin: exact token membership — is_groups_admin alone renders no delete.
+    def test_delete_button_requires_is_groups_admin(self):
+        # Pin: DELETE /game/{id} is a groups-admin endpoint on the backend, so
+        # the card delete button is gated on is_groups_admin — is_admin alone
+        # (user management) renders no delete.
         assert "game-card-delete-btn" not in self.render(
-            user=FakeUser(authorizations=["is_groups_admin"])
+            user=FakeUser(authorizations=["is_admin"])
         )
-        html = self.render(user=FakeUser(authorizations=["is_admin"]))
+        html = self.render(user=FakeUser(authorizations=["is_groups_admin"]))
         assert 'class="game-card-delete-btn" data-game-id="g-1"' in html
 
     def test_vote_button_for_contributor_with_count(self):
