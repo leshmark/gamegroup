@@ -1,6 +1,6 @@
 # README
 ## Purpose
-This project appears as a simple game group management system built using Brython, FastAPI, and PostgreSQL. The actual intention is to provide a reference/sample implementation for a properly formed web application using these technologies, and to demonstrate secure, scalable practices in application development.
+This project appears as a simple game group management system built using Brython, FastAPI, and PostgreSQL. The actual intention is to provide a reference/sample implementation for a well formed web application using these technologies, and to demonstrate secure, scalable practices in application development.
 
 ## Technologies Used
 - **Brython**: A Python 3 implementation for client-side web programming, allowing developers to write Python code that runs in the browser.
