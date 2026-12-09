@@ -90,7 +90,6 @@ class DatabaseDefinition:
             bgg_link VARCHAR(500),
             rules_link VARCHAR(500),
             bgg_rating DECIMAL(3, 2) DEFAULT 0.0,
-            last_played_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 
@@ -363,8 +362,9 @@ class DatabaseDefinition:
 
         ``game_groups`` is an addressable entity, so like every other entity
         table its primary key is the ``external_id`` (uuidv7) — the legacy
-        integer ``id`` was removed (see
-        migrations/2026-12-03-external-ids-only.sql).  There is deliberately
+        integer ``id`` was removed by the one-off 2026-12-03 migration
+        (applied to dev and prod, since retired from the repo).  There is
+        deliberately
         no ``is_default`` flag: the Default
         group is just a row seeded by name (see initialize_game_groups_table),
         and ``UNIQUE(name)`` makes that seed an idempotent upsert.

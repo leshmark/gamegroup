@@ -1117,7 +1117,6 @@ rectangle "Game Library (shared, NOT group-scoped)" as games_rect {
         bgg_link : VARCHAR(500)
         rules_link : VARCHAR(500)
         bgg_rating : DECIMAL(3,2)
-        last_played_at : TIMESTAMPTZ
         created_at : TIMESTAMPTZ
         updated_at : TIMESTAMPTZ
     }
@@ -1166,8 +1165,9 @@ game_groups }o.u...o{ game_night_comments : "external_id → game_group_external
 ' note bottom of games
 '   external_id : UUID (uuidv7) is the sole primary
 '   key of every entity table — the legacy
-'   id : SERIAL columns were removed
-'   (migration 2026-12-03-external-ids-only.sql).
+'   id : SERIAL columns were removed by a
+'   one-off migration on 2026-12-03
+'   (file retired once applied).
 '   The two junction tables (games_users,
 '   game_group_users) have composite natural PKs and
 '   no surrogate key.
@@ -1220,6 +1220,10 @@ All six items in this subsection were approved and implemented on 2026-12-03. Th
 - [ ] TODO: Make options for remote hosting deployment 
 ##### Code Quality/Maintainability
 ##### Completed
+- [x] TODO: Dead-code review with a focus on DB-migration items (2026-12-09). Resolved on branch `feature/dead-code-db-cleanup`:
+    - **Verified alive (no action):** both read-compatibility VIEWs are the production read path — `games_with_users` queried by the library reads (`game/router.py`) and `users_with_authorizations` by the admin user list + JWT creation (`admin/router.py`). All 10 tables are actively queried; `auth_links.used`/`used_at`/`one_time_link` all live; startup `initialize()` is pure idempotent `CREATE … IF NOT EXISTS` with zero ALTERs (the 2026-12-03 cruft removal held); no orphan modules and no unused service methods; every `game_group_id` identifier in code is a UUID-valued local/param, not a legacy column reference.
+    - **Dead column removed: `games.last_played_at`** — schema-only leftover from the pre-`game_night_sessions` design (sessions track `games_played`); zero reads/writes in backend, frontend, or tests. Dropped from `create_games_table` (`backend/db_definition.py`) and the ERD; existing databases drop it with the one-off `ALTER TABLE games DROP COLUMN IF EXISTS last_played_at;` (dev applied 2026-12-09; prod at deploy, after `db-backup`).
+    - **Stale migration retired: `migrations/2026-12-03-external-ids-only.sql`** — one-off, already applied to dev and prod (dev DBs are prod-synced copies on the new schema), and fresh installs get the schema straight from `db_definition.py`. Deleted (with the now-empty `migrations/` dir); the docstring in `create_game_groups_table` and the ERD note now record the migration as history instead of pointing at the file. The 2026-12-03 Completed entry keeps its original write-up as the record.
 - [x] TODO: Upcoming Session Discussion — the post form should toggle visibility like the site's other forms instead of always rendering under the comments. Resolved 2026-12-08 (branch `feature/discussion-form-toggle`) — **frontend only, Log a Play Session pattern; backend POST gate untouched; 178 backend + 272 frontend tests pass**:
     - **Collapsed state** (`frontend/game_night.py` `_render_discussion_post_button`): after the thread loads, contributor-or-above users see only a `#discussion-post-btn` ("Post a Comment") in `#game-night-discussion-form` — the form no longer renders on load. Viewers keep the read-only "Only contributors can post in the discussion." notice (no button).
     - **Expanded state** (`_show_discussion_form` → `_render_discussion_form`): clicking the button swaps the form in (button gone, mirroring how `_show_log_form` hides its trigger). The form gained a `#discussion-cancel-btn` ("Cancel") in its actions row; `_hide_discussion_form` swaps back to the button.
