@@ -887,10 +887,12 @@ class GameNight(VoteMixin):
                 self._render_discussion_comments(comments, list_container[0])
             else:
                 list_container[0].innerHTML = "<p>Failed to load comments.</p>"
-            # Render the post form after loading comments (contributors and above only)
+            # Collapsed Post-a-Comment button after loading comments
+            # (contributors and above only), mirroring the other forms'
+            # show/hide pattern — the form swaps in only on click.
             if form_container:
                 if self._has_contributor_or_admin():
-                    self._render_discussion_form(form_container[0])
+                    self._render_discussion_post_button(form_container[0])
                 else:
                     form_container[0].innerHTML = (
                         "<p class='discussion-empty'>Only contributors can post in the discussion.</p>"
@@ -942,6 +944,26 @@ class GameNight(VoteMixin):
             for btn in document.select(".discussion-delete-btn"):
                 btn.bind("click", self._handle_delete_comment)
 
+    def _render_discussion_post_button(self, container):
+        """Collapsed state: a Post a Comment button that swaps in the form."""
+        container.innerHTML = (
+            '<button type="button" id="discussion-post-btn" class="submit-btn">'
+            "Post a Comment</button>"
+        )
+        btn = document.get(selector="#discussion-post-btn")
+        if btn:
+            btn[0].bind("click", lambda e: self._show_discussion_form())
+
+    def _show_discussion_form(self):
+        container = document.get(selector="#game-night-discussion-form")
+        if container:
+            self._render_discussion_form(container[0])
+
+    def _hide_discussion_form(self):
+        container = document.get(selector="#game-night-discussion-form")
+        if container:
+            self._render_discussion_post_button(container[0])
+
     def _render_discussion_form(self, container):
         is_guest = self._is_guest()
         guest_name_field = ""
@@ -965,6 +987,7 @@ class GameNight(VoteMixin):
             </div>
             <div class="form-actions">
                 <button type="submit" class="submit-btn">Post Comment</button>
+                <button type="button" id="discussion-cancel-btn" class="submit-btn">Cancel</button>
             </div>
         </form>
         <div id="discussion-message" class="message"></div>
@@ -974,6 +997,9 @@ class GameNight(VoteMixin):
         form = document.get(selector="#discussion-form")
         if form:
             form[0].bind("submit", self._handle_post_comment)
+        cancel_btn = document.get(selector="#discussion-cancel-btn")
+        if cancel_btn:
+            cancel_btn[0].bind("click", lambda e: self._hide_discussion_form())
 
     def _handle_post_comment(self, event):
         event.preventDefault()
@@ -1001,15 +1027,9 @@ class GameNight(VoteMixin):
             # 201 on create since the response-models change (200 tolerated
             # for rollout safety).
             if req.status in (200, 201):
-                if text_el:
-                    text_el[0].value = ""
-                name_el = document.get(selector="#discussion-contributor-name")
-                if name_el:
-                    name_el[0].value = ""
-                if message_div:
-                    message_div[0].text = "Comment posted!"
-                    message_div[0].className = "message success"
-                    timer.set_timeout(lambda: self._clear_message(message_div[0]), 3000)
+                # Collapse like the log-play form: the form is replaced by
+                # the Post a Comment button when the thread reload completes
+                # (the posted comment appearing in the list is the feedback).
                 self._load_discussion()
             else:
                 if message_div:
