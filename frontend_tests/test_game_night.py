@@ -636,6 +636,10 @@ class TestDiscussionComments:
         self.h.respond(200, comments if comments is not None else {"comments": []})
         return gn
 
+    def open_form(self):
+        """Click the collapsed Post a Comment button to swap the form in."""
+        self.h.click("#discussion-post-btn")
+
     def test_empty_message(self):
         self.load_discussion()
         assert "No comments yet. Be the first to post!" in self.h.text("#game-night-discussion-list")
@@ -688,19 +692,35 @@ class TestDiscussionComments:
         assert len(self.h.requests) == before + 2
         assert self.h.request(-1).url == "http://api.test/api/v1/game-night/discussion"
 
+    def test_form_toggles_open_and_closed(self):
+        # Collapsed by default (like the other forms); the button swaps in
+        # the form, Cancel swaps back.
+        self.load_discussion()
+        assert self.h.get("#discussion-post-btn") is not None
+        assert self.h.get("#discussion-form") is None
+        self.open_form()
+        assert self.h.get("#discussion-form") is not None
+        assert self.h.get("#discussion-post-btn") is None
+        self.h.click("#discussion-cancel-btn")
+        assert self.h.get("#discussion-form") is None
+        assert self.h.get("#discussion-post-btn") is not None
+
     def test_viewer_sees_no_form_only_readonly_notice(self):
         self.load_discussion(user=FakeUser(authorizations=VIEWER))
         assert self.h.get("#discussion-form") is None
+        assert self.h.get("#discussion-post-btn") is None
         assert "Only contributors can post in the discussion." in self.h.text(
             "#game-night-discussion-form"
         )
 
     def test_guest_gets_contributor_name_field(self):
         self.load_discussion(user=FakeUser(username="GameGroupGuest-7", authorizations=CONTRIBUTOR))
+        self.open_form()
         assert self.h.get("#discussion-contributor-name") is not None
 
     def test_member_form_has_no_name_field(self):
         self.load_discussion(user=FakeUser(username="Ada", authorizations=CONTRIBUTOR))
+        self.open_form()
         assert self.h.get("#discussion-contributor-name") is None
 
     def test_is_guest_case_insensitive(self):
@@ -724,6 +744,7 @@ class TestDiscussionPosting:
         self.gn = self.GameNight(current_user=FakeUser(authorizations=CONTRIBUTOR))
         self.gn._load_discussion()
         self.h.respond(200, {"comments": []})
+        self.h.click("#discussion-post-btn")  # open the collapsed form
 
     def test_blank_comment_rejected(self):
         self.h.set_value("#discussion-comment-text", "   ")
@@ -745,25 +766,34 @@ class TestDiscussionPosting:
         gn = self.GameNight(current_user=FakeUser(username="GameGroupGuest-7", authorizations=CONTRIBUTOR))
         gn._load_discussion()
         self.h.respond(200, {"comments": []})
+        self.h.click("#discussion-post-btn")
         self.h.set_value("#discussion-comment-text", "hi")
         self.h.set_value("#discussion-contributor-name", "  Anon ")
         self.h.submit("#discussion-form")
         body = self.h.request_body_json(-1)
         assert body == {"comment_text": "hi", "contributor_name": "Anon"}
 
-    def test_success_clears_reloads_and_timers(self):
+    def test_success_collapses_form_and_reloads_thread(self):
+        # Like the log-play form: a successful post collapses back to the
+        # Post a Comment button (the reloaded thread is the feedback).
         self.h.set_value("#discussion-comment-text", "hi")
         before = len(self.h.requests)
         self.h.submit("#discussion-form")
         self.h.respond(200, index=before)
-        assert self.h.text("#discussion-message") == "Comment posted!"
-        assert self.h.get("#discussion-message").className == "message success"
-        assert self.h.timer.timeouts[-1][1] == 3000
         assert len(self.h.requests) == before + 2  # POST + _load_discussion GET
         assert self.h.request(-1).url == "http://api.test/api/v1/game-night/discussion"
-        self.h.fire_timeouts()
-        assert self.h.text("#discussion-message") == ""
-        assert self.h.get("#discussion-message").className == "message"
+        self.h.respond(200, {"comments": [COMMENT_ONE]}, index=before + 1)
+        assert self.h.get("#discussion-form") is None
+        assert self.h.get("#discussion-post-btn") is not None
+        assert self.h.text(".discussion-author") == "Ada"  # thread reloaded
+
+    def test_cancel_collapses_without_posting(self):
+        self.h.set_value("#discussion-comment-text", "draft")
+        before = len(self.h.requests)
+        self.h.click("#discussion-cancel-btn")
+        assert self.h.get("#discussion-form") is None
+        assert self.h.get("#discussion-post-btn") is not None
+        assert len(self.h.requests) == before  # no POST fired
 
     def test_failure_status_reported(self):
         self.h.set_value("#discussion-comment-text", "hi")
