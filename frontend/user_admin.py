@@ -10,8 +10,15 @@ from utils import Utils
 class UserAdmin:
     """Handles admin user management functionality"""
 
-    def __init__(self):
-        """Initialize UserAdmin"""
+    def __init__(self, current_user):
+        """Initialize UserAdmin.
+
+        Args:
+            current_user: CurrentUser instance used to check the is_admin /
+                is_groups_admin permissions for the panel controls.  Safe
+                before the /auth/me fetch completes: Utils.authorizations_of
+                treats an empty current_user_info as logged out.
+        """
         # Game group selection: the users list and vote history are scoped to
         # the group whose GUID7 external id is held here.
         self.game_groups = []
@@ -21,9 +28,7 @@ class UserAdmin:
         # Users currently displayed (members of the selected group), used to
         # offer non-members in the "add existing user" dropdown.
         self.current_users = []
-        # CurrentUser instance, wired in by App once user info is loaded; used
-        # to check the is_groups_admin permission for the group controls.
-        self.current_user = None
+        self.current_user = current_user
         self.utils = Utils()
 
     def has_authorization(self, permission):

@@ -29,8 +29,6 @@ class FakeUser:
                 "authorizations": list(authorizations or []),
             }
         self.logged_in = logged_in
-        self.update_navigation = None
-        self.navigation_calls = 0
 
 
 class Page:

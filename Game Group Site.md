@@ -1208,7 +1208,7 @@ game_groups }o.u...o{ game_night_comments : "external_id → game_group_external
 - [ ] TODO: Make options for remote hosting deployment 
 
 ##### Code Quality/Maintainability
-- [ ] TODO: Remedy **Back-channel wiring by attribute injection**: `Navigation` sets `current_user.update_navigation` from outside (`navigation.py:28`) while the constructor parameter for it (`current_user.py:12,20`) is never passed at the only construction site (`app.py:23`); `App` similarly injects `user_admin.current_user` (`app.py:39`). Pass dependencies through constructors instead.
+- N/A
 
 ##### Completed
 Completed TODOs and their write-ups now live in **[Game Group Site - Completed](<Game Group Site - Completed.md>)**. When a TODO is finished, move it there (newest first).

@@ -17,10 +17,12 @@ class App:
 
     def __init__(self):
         """Initialize the application and bind event handlers"""
-        # Create independent components
-        self.user_admin = UserAdmin()
-        self.library_updater = GameLibraryUpdater()
+        # Create independent components.  CurrentUser first: its constructor
+        # only starts the async /auth/me fetch, and UserAdmin takes it as a
+        # constructor dependency (logged-out-safe until the fetch lands).
         self.current_user = CurrentUser(on_ready=self._on_user_ready)
+        self.user_admin = UserAdmin(self.current_user)
+        self.library_updater = GameLibraryUpdater()
 
     def _on_user_ready(self):
         """Called when current user info fetch completes; initialize dependent components."""
@@ -33,10 +35,6 @@ class App:
 
         # Create game night component
         self.game_night = GameNight(self.current_user)
-
-        # Give the admin panel the signed-in user's authorizations so it can
-        # gate the game-group management controls (is_groups_admin permission).
-        self.user_admin.current_user = self.current_user
 
         # Create navigation with all dependencies ready
         self.navigation = Navigation(
