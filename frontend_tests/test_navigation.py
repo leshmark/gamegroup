@@ -53,10 +53,6 @@ class TestNavigation:
 
     # -- wiring ---------------------------------------------------------------
 
-    def test_init_wires_update_navigation_back_to_current_user(self):
-        self.make_nav()
-        assert self.user.update_navigation == self.nav.update_navigation
-
     def test_hashchange_window_binding(self):
         self.make_nav(FakeUser(logged_in=False))
         self.h.window.location.hash = "#about"

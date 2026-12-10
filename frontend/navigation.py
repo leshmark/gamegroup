@@ -27,7 +27,6 @@ class Navigation:
         self.user_login = user_login
         self.game_night = game_night
         self.utils = Utils()
-        self.current_user.update_navigation = self.update_navigation
         window.bind("hashchange", lambda e: self.update_navigation())
         # Nav group switcher state
         self.user_groups = []

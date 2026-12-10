@@ -13,10 +13,7 @@ class TestCurrentUserFetch:
         self.calls = []
 
     def _make(self):
-        return self.CurrentUser(
-            update_navigation=lambda: self.calls.append("nav"),
-            on_ready=lambda: self.calls.append("ready"),
-        )
+        return self.CurrentUser(on_ready=lambda: self.calls.append("ready"))
 
     def test_request_shape(self):
         self.h.set_token("jwt-abc")
@@ -38,7 +35,7 @@ class TestCurrentUserFetch:
         self.h.respond(200, {"username": "Ada", "authorizations": ["is_viewer"]})
         assert cu.current_user_info["username"] == "Ada"
         assert cu.logged_in is True
-        assert self.calls == ["nav", "ready"]
+        assert self.calls == ["ready"]
         assert self.h.storage["link_verification_semaphore"] == "false"
 
     def test_non_200_clears_token_and_state(self):

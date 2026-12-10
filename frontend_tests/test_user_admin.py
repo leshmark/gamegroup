@@ -52,8 +52,7 @@ class TestUserAdmin:
         from user_admin import UserAdmin
 
         self.UserAdmin = UserAdmin
-        self.admin = UserAdmin()
-        self.admin.current_user = FakeUser(authorizations=self.FULL)
+        self.admin = UserAdmin(FakeUser(authorizations=self.FULL))
 
     # -- helpers (methods on the class, per project policy) --------------------
 
@@ -82,13 +81,14 @@ class TestUserAdmin:
     # -- constructor & authorization gating ----------------------------------
 
     def test_constructor_wires_state_not_dom(self):
-        admin = self.UserAdmin()
+        guest = FakeUser(logged_in=False, authorizations=[])
+        admin = self.UserAdmin(guest)
         assert admin.game_groups == []
         assert admin.current_group_id is None
         assert admin.group_form_mode is None
         assert admin._group_ui_bound is False
         assert admin.current_users == []
-        assert admin.current_user is None
+        assert admin.current_user is guest  # constructor DI, no App injection
         assert self.h.requests == []
         # Pin: __init__ binds NO DOM handlers at all; all wiring happens later
         # in render_group_selector / _bind_users_table_events.
