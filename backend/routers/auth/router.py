@@ -10,6 +10,7 @@ from ..request_helpers import RequestHelpers
 from .models import (
     AuthRequest,
     CurrentUserResponse,
+    FeatureFlagsResponse,
     LoginWithPINRequest,
     MessageResponse,
     SetPINRequest,
@@ -21,6 +22,7 @@ from .auth_service import AuthService
 from .email_service import EmailService
 from auth_dependencies import AuthDependencies
 from database_service import DatabaseService
+from feature_flags import FeatureFlags
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,15 @@ class AuthRouter:
         def get_game_group_image(group_id: str):
             """Serve a game group's uploaded logo image."""
             return self._get_game_group_image(group_id)
+
+        # Public: the login page fetches it (before any auth) to decide
+        # whether to render the PIN tab.  This only gates UI rendering —
+        # the PIN actions below enforce the same flag themselves, so a
+        # hidden tab is not the security boundary.
+        @router.get("/feature-flags", response_model=FeatureFlagsResponse)
+        def get_feature_flags():
+            """Feature-flag state consumed by the frontend (UI gating only)."""
+            return self._get_feature_flags()
 
         @router.post("/action/set-pin", response_model=MessageResponse)
         def set_pin(set_pin_request: SetPINRequest, current_user: dict = Depends(require_viewer)):
@@ -206,7 +217,14 @@ class AuthRouter:
             logger.warning(f"Token verification failed - invalid token: {str(e)}")
             raise HTTPException(status_code=400, detail=str(e))
 
+    def _get_feature_flags(self):
+        return {"pin_login_enabled": FeatureFlags.pin_login_enabled()}
+
     def _set_pin(self, set_pin_request: SetPINRequest, current_user: dict):
+        if not FeatureFlags.pin_login_enabled():
+            # FEATURE_PIN_LOGIN off: behave exactly like a route that does
+            # not exist (same body FastAPI itself would return).
+            raise HTTPException(status_code=404, detail="Not Found")
         try:
             self.auth_service.set_pin(current_user["email"], set_pin_request.pin)
             return {"message": "PIN set successfully"}
@@ -216,6 +234,9 @@ class AuthRouter:
             raise HTTPException(status_code=500, detail=f"Failed to set PIN: {str(e)}")
 
     def _login_with_pin(self, login_request: LoginWithPINRequest):
+        if not FeatureFlags.pin_login_enabled():
+            # FEATURE_PIN_LOGIN off: same route-absent 404 as _set_pin.
+            raise HTTPException(status_code=404, detail="Not Found")
         try:
             self.auth_service.verify_pin_and_reactivate_link(
                 login_request.email, login_request.pin

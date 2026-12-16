@@ -64,3 +64,12 @@ class VerifyLinkResponse(BaseModel):
     user_email: str
     username: str
     jwt: str = Field(description="Signed JWT to store in localStorage")
+
+
+class FeatureFlagsResponse(BaseModel):
+    pin_login_enabled: bool = Field(
+        description=(
+            "FEATURE_PIN_LOGIN state; the frontend hides the PIN backup tab "
+            "when false (the PIN endpoints also 404 server-side)"
+        )
+    )

@@ -138,3 +138,48 @@ class TestUserLogin:
         )
         texts = [li.textContent for li in self.h.all("#user-info li")]
         assert any("Group_Authorizations:" in t for t in texts)
+
+
+class TestFeatureFlagPinGating:
+    """``UserLogin._apply_feature_flags``: the first request on init is the
+    public feature-flags fetch; only a 200 with pin_login_enabled=false hides
+    the PIN tab — everything else fails open (tab stays as served)."""
+
+    def setup_method(self):
+        self.h = Harness()
+        self.h.setup()
+        from user_login import UserLogin
+
+        UserLogin(SpyAuth(), FakeUser())
+
+    def test_init_fetches_feature_flags(self):
+        req = self.h.request(0)
+        assert req.method == "GET"
+        assert req.url.endswith("/api/v1/auth/feature-flags")
+
+    def test_flag_off_hides_pin_tab(self):
+        self.h.respond(status=200, payload={"pin_login_enabled": False})
+        assert self.h.style("#tab-pin") == "none"
+
+    def test_flag_on_keeps_pin_tab(self):
+        self.h.respond(status=200, payload={"pin_login_enabled": True})
+        assert self.h.style("#tab-pin") != "none"
+
+    def test_missing_field_defaults_to_visible(self):
+        self.h.respond(status=200, payload={})
+        assert self.h.style("#tab-pin") != "none"
+
+    def test_non_200_fails_open(self):
+        self.h.respond(status=404)
+        assert self.h.style("#tab-pin") != "none"
+
+    def test_unparsable_body_fails_open(self):
+        self.h.respond(status=200, text="not json")
+        assert self.h.style("#tab-pin") != "none"
+
+    def test_flag_off_while_pin_form_showing_falls_back_to_magic_link(self):
+        self.h.click("#tab-pin")
+        assert self.h.style("#pin-login-form") == ""
+        self.h.respond(status=200, payload={"pin_login_enabled": False})
+        assert self.h.style("#pin-login-form") == "none"
+        assert self.h.style("#login-form") == ""
