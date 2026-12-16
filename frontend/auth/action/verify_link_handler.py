@@ -42,6 +42,29 @@ class VerifyLinkHandler:
             storage.pop('link_verification_semaphore', None)
             window.close()
 
+    def _maybe_show_pin_setup(self, jwt_token):
+        """Show the PIN set/reset section only when the backend's PIN login
+        feature flag is on. Fails open like the login page: anything other
+        than a 200 explicitly reporting pin_login_enabled=false keeps the
+        section up (the backend still 404s set-pin when the flag is off)."""
+
+        def on_complete(req):
+            enabled = True
+            if req.status == 200:
+                try:
+                    enabled = json.loads(req.text).get('pin_login_enabled', True)
+                except Exception:
+                    enabled = True
+            if enabled:
+                self._show_pin_setup(jwt_token)
+            else:
+                window.setTimeout(self._close_or_redirect, 3000)
+
+        req = ajax.Ajax()
+        req.bind('complete', on_complete)
+        req.open('GET', f'{BASE_URL}/api/v1/auth/feature-flags', True)
+        req.send()
+
     def _show_pin_setup(self, jwt_token):
         """Display the PIN set/reset section after successful authentication."""
         section = document['pin-setup-section']
@@ -112,7 +135,7 @@ class VerifyLinkHandler:
                 if "gamegroupguest" in response.get('username', '').lower():
                     window.setTimeout(self._close_or_redirect, 3000)
                 else:
-                    self._show_pin_setup(jwt_token)
+                    self._maybe_show_pin_setup(jwt_token)
             else:
                 self._set_step('error', '\u2717', 'Verification failed \u2014 the link may be invalid or expired.')
                 self._add_step('info', '\u23f1', 'This window will close or you will be redirected in 5\xa0seconds\u2026')
