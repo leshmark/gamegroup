@@ -1,5 +1,9 @@
-from browser import document, window
+import json
+
+from browser import ajax, document, window
 from browser.local_storage import storage
+
+from config import BASE_URL
 
 
 class UserLogin:
@@ -22,6 +26,36 @@ class UserLogin:
         document["tab-magic-link"].bind("click", self._show_magic_link_tab)
         document["tab-pin"].bind("click", self._show_pin_tab)
         self._restore_remembered_email()
+        self._apply_feature_flags()
+
+    def _apply_feature_flags(self):
+        """Hide the "PIN Backup" tab when the backend's FEATURE_PIN_LOGIN
+        flag is off.  Cosmetic only — the PIN endpoints 404 server-side too.
+        Fails open: any non-200 or unparsable response leaves the tab as
+        served, so a hiccup can never hide a working login path."""
+
+        def on_complete(req):
+            if req.status != 200:
+                return
+            try:
+                flags = json.loads(req.text)
+            except Exception:  # noqa: BLE001
+                return
+            if not flags.get("pin_login_enabled", True):
+                self._hide_pin_tab()
+
+        req = ajax.ajax()
+        req.bind("complete", on_complete)
+        req.open("GET", f"{BASE_URL}/api/v1/auth/feature-flags", True)
+        req.send()
+
+    def _hide_pin_tab(self):
+        document["tab-pin"].style.display = "none"
+        # Defensive: the PIN form is hidden by default, but if it is ever
+        # showing when the flags land, fall back to the magic-link tab —
+        # the hidden tab is the only way back.
+        if document["pin-login-form"].style.display != "none":
+            self._show_magic_link_tab(None)
 
     def _restore_remembered_email(self):
         """Pre-populate email fields from storage if remember_email is set"""

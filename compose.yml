@@ -51,6 +51,10 @@ services:
       # Initial accounts seeded at startup: "email:username:role,role;...".
       # Empty/unset = no user seeding (see backend/db_definition.py).
       INITIAL_USERS: ${INITIAL_USERS:-}
+      # Feature flags (parsed in backend/feature_flags.py).  false hides the
+      # PIN backup login: the "PIN Backup" tab disappears and the set-pin /
+      # login-with-pin endpoints return 404.
+      FEATURE_PIN_LOGIN: ${FEATURE_PIN_LOGIN:-true}
       # FlareSolverr proxy used by the BGG scraper to solve Cloudflare challenges
       FLARESOLVERR_ENABLED: ${FLARESOLVERR_ENABLED:-true}
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-http://flaresolverr:8191/v1}

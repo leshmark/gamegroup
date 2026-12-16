@@ -206,6 +206,16 @@ class FakeElement:
 
     appendChild = append
 
+    def __le__(self, child):
+        """Brython's ``element <= child`` appends; accepts elements or markup."""
+        if isinstance(child, FakeElement):
+            self.append(child)
+        else:
+            for node in HtmlParser.parse_fragment(str(child)):
+                if isinstance(node, FakeElement):
+                    self.append(node)
+        return self
+
     def remove(self):
         if self.parent is not None:
             self.parent.children = [c for c in self.parent.children if c is not self]
@@ -618,6 +628,7 @@ class FakeLocation:
     def __init__(self):
         self.hash = ""
         self.href = "https://app.test/"
+        self.search = ""
         self.reloads = 0
 
     def reload(self):
@@ -681,6 +692,27 @@ class FakeConfig:
         self.BASE_URL = base_url
 
 
+class FakeHtml:
+    """``browser.html`` — constructors returning HTML markup strings that the
+    fake DOM's ``<=``/``insertAdjacentHTML`` parse into real nodes."""
+
+    @staticmethod
+    def _tag(tag, *children, **kwargs):
+        attrs = ""
+        for name, value in kwargs.items():
+            attrs += ' {}="{}"'.format("class" if name == "Class" else name, value)
+        inner = "".join(str(child) for child in children)
+        return "<{tag}{attrs}>{inner}</{tag}>".format(tag=tag, attrs=attrs, inner=inner)
+
+    @staticmethod
+    def DIV(*children, **kwargs):
+        return FakeHtml._tag("div", *children, **kwargs)
+
+    @staticmethod
+    def SPAN(*children, **kwargs):
+        return FakeHtml._tag("span", *children, **kwargs)
+
+
 class FakeWindow:
     """``browser.window`` — CONFIG, dialog recording, Date, navigator, eval."""
 
@@ -697,6 +729,7 @@ class FakeWindow:
         self.events = []  # dispatched CustomEvents
         self.handlers = {}
         self.scrolls = []
+        self.closes = 0
 
     def reset(self):
         self.location = FakeLocation()
@@ -708,6 +741,7 @@ class FakeWindow:
         self.events = []
         self.handlers = {}
         self.scrolls = []
+        self.closes = 0
 
     def alert(self, message):
         self.alerts.append(message)
@@ -738,6 +772,13 @@ class FakeWindow:
     def scrollTo(self, *args, **kwargs):
         self.scrolls.append((args, kwargs))
 
+    def setTimeout(self, callback, ms=0):
+        # Brython exposes browser.timer's API on window too (verify_link_handler).
+        return BROWSER.timer.set_timeout(callback, ms)
+
+    def close(self):
+        self.closes += 1
+
     @staticmethod
     def encodeURIComponent(value):
         from urllib.parse import quote
@@ -767,6 +808,7 @@ class FakeBrowser:
         browser_module.document = self.document
         browser_module.timer = self.timer
         browser_module.window = self.window
+        browser_module.html = FakeHtml
         local_storage = types.ModuleType("browser.local_storage")
         local_storage.storage = self.storage
         browser_module.local_storage = local_storage

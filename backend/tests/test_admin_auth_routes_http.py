@@ -544,6 +544,54 @@ class TestAuthEndpointsHttp:
         assert row["used"] is False
 
 
+class TestPinFeatureFlagHttp:
+    """FEATURE_PIN_LOGIN (see backend/feature_flags.py): off must make the
+    PIN endpoints indistinguishable from absent routes (404) and flip the
+    public /auth/feature-flags value the frontend uses to hide the tab."""
+
+    def setup_method(self):
+        self.harness = Harness()
+        self.client = self.harness.client
+
+    def test_flags_endpoint_on_by_default(self):
+        # No FEATURE_PIN_LOGIN in the test environment -> default "true".
+        r = self.client.get("/api/v1/auth/feature-flags")
+        assert r.status_code == 200
+        assert r.json() == {"pin_login_enabled": True}
+
+    def test_off_404s_both_pin_endpoints(self, monkeypatch):
+        monkeypatch.setenv("FEATURE_PIN_LOGIN", "false")
+        r = self.client.get("/api/v1/auth/feature-flags")
+        assert r.json() == {"pin_login_enabled": False}
+
+        r = self.client.post(
+            "/api/v1/auth/action/login-with-pin",
+            json={"email": Emails.OWNER, "pin": "12345"},
+        )
+        assert r.status_code == 404
+        assert r.json()["detail"] == "Not Found"
+
+        # Even a valid viewer token cannot use set-pin while flagged off.
+        r = self.client.post(
+            "/api/v1/auth/action/set-pin",
+            json={"pin": "12345"},
+            headers=self.harness.headers_for(Emails.OWNER),
+        )
+        assert r.status_code == 404
+
+    def test_parsing_tolerates_whitespace_and_case(self, monkeypatch):
+        # Parsing convention mirrors FLARESOLVERR_ENABLED: anything not in
+        # 1/true/yes/on is off, and whitespace/case are tolerated on the way in.
+        monkeypatch.setenv("FEATURE_PIN_LOGIN", " TRUE ")
+        r = self.client.get("/api/v1/auth/feature-flags")
+        assert r.json() == {"pin_login_enabled": True}
+        r = self.client.post(
+            "/api/v1/auth/action/login-with-pin",
+            json={"email": "nobody@example.com", "pin": "12345"},
+        )
+        assert r.status_code == 401  # reached the handler (not 404)
+
+
 class TestAuthGameGroupsHttp:
     def setup_method(self):
         self.harness = Harness()
