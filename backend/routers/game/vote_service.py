@@ -1,26 +1,29 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Dict, Any
 from database_service import DatabaseService
 
-logger = logging.getLogger(__name__)
+from ..vote_window import VoteWindow
 
-VOTE_WINDOW_DAYS = 14  # Votes older than this are aged out
+logger = logging.getLogger(__name__)
 
 
 class DuplicateVoteError(ValueError):
     """Raised when a user tries to add a vote they already hold within the
-    2-week window. Subclasses ValueError so existing callers keep catching it;
-    the router maps it to HTTP 409 (conflict) instead of a generic 404."""
+    active vote window (since the most recent logged game night, capped at
+    14 days — see ``routers/vote_window.py``).  Subclasses ValueError so
+    existing callers keep catching it; the router maps it to HTTP 409
+    (conflict) instead of a generic 404."""
 
 
 class VoteService:
     def __init__(self, db_service: DatabaseService):
         self.db_service = db_service
-
-    def _cutoff_time(self) -> datetime:
-        """Return the oldest timestamp that is still within the active vote window."""
-        return datetime.now(timezone.utc) - timedelta(days=VOTE_WINDOW_DAYS)
+        # Shared with the game-night router: per-game status/toggle and the
+        # Requested-games table must agree on which votes are active, or a
+        # session-logged reset shows up as "my vote for another game got
+        # replaced" in the quick-vote UI (bug report 2026-12-22).
+        self.vote_window = VoteWindow(db_service)
 
     def vote_on_game(
         self, game_id: str, user_email: str, vote: bool, game_group_id: str
@@ -28,9 +31,11 @@ class VoteService:
         """
         Record or remove a vote for a game.
 
-        Votes age out after 2 weeks. A user may cast a new vote for the same game
-        once their previous vote has aged out. Only the most recent vote (within the
-        window) can be removed.
+        Votes age out with the shared active-vote window (since the most
+        recent logged game-night session in the group, capped at 14 days).
+        A user may cast a new vote for the same game once their previous
+        vote has aged out. Only the most recent vote (within the window)
+        can be removed.
 
         Args:
             game_id: The external (GUID7 UUID) id of the game to vote on
@@ -60,7 +65,7 @@ class VoteService:
             return self._remove_vote(game_id, user_email, game_group_id)
 
     def _add_vote(self, game_id: str, user_email: str, game_group_id: str) -> Dict[str, Any]:
-        """Record a vote, rejecting duplicates within the 2-week window.
+        """Record a vote, rejecting duplicates within the active window.
 
         ``game_votes`` now carries a UNIQUE(game_group_external_id, user_email,
         game_external_id) constraint (ERD note 4), so a user has at most one
@@ -70,7 +75,7 @@ class VoteService:
         (game_group_external_id, user_email, game_external_id) and updates in
         place when a row already exists.
         """
-        cutoff = self._cutoff_time()
+        cutoff = self.vote_window.active_cutoff(game_group_id)
         active_filter = [
             {"col": "game_external_id", "op": "=", "val": game_id},
             {"col": "user_email", "op": "=", "val": user_email},
@@ -84,7 +89,7 @@ class VoteService:
         )
         if active:
             raise DuplicateVoteError(
-                "You have already voted for this game in the last 2 weeks"
+                "You have already voted for this game in the current voting window"
             )
 
         # Match the UNIQUE(game_group_external_id, user_email, game_external_id)
@@ -115,8 +120,8 @@ class VoteService:
         }
 
     def _remove_vote(self, game_id: str, user_email: str, game_group_id: str) -> Dict[str, Any]:
-        """Remove the user's most recent active vote (within the 2-week window)."""
-        cutoff = self._cutoff_time()
+        """Remove the user's most recent active vote (within the active window)."""
+        cutoff = self.vote_window.active_cutoff(game_group_id)
         active_filter = [
             {"col": "game_external_id", "op": "=", "val": game_id},
             {"col": "user_email", "op": "=", "val": user_email},
@@ -156,7 +161,9 @@ class VoteService:
         """
         Get vote information for a game.
 
-        Only votes within the active 2-week window are counted.
+        Only votes within the active window are counted (the same window the
+        Requested-games table uses, so counts and the user's voted flag match
+        the table).
 
         Args:
             game_id: The external (GUID7 UUID) id of the game
@@ -178,7 +185,7 @@ class VoteService:
         if not games:
             raise ValueError(f"Game with external id {game_id} not found")
 
-        cutoff = self._cutoff_time()
+        cutoff = self.vote_window.active_cutoff(game_group_id)
         votes_filter = [
             {"col": "game_external_id", "op": "=", "val": game_id},
             {"col": "game_group_external_id", "op": "=", "val": game_group_id},

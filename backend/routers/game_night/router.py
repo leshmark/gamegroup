@@ -24,6 +24,7 @@ from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
 from ..request_helpers import RequestHelpers
+from ..vote_window import VoteWindow, VOTE_WINDOW_DAYS
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,10 @@ class GameNightRouter:
         self.auth_dependencies = AuthDependencies()
         self.group_id_validator = GroupIdValidator(self.db_service)
         self.request_helpers = RequestHelpers()
+        # Shared with VoteService: the Requested-games table, voters list and
+        # vote counts must agree with the per-game vote status/toggle on which
+        # votes are active (bug report 2026-12-22).
+        self.vote_window = VoteWindow(self.db_service)
         self.router = self._build_router()
 
     def _build_router(self) -> APIRouter:
@@ -314,41 +319,6 @@ class GameNightRouter:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to create game night session: {str(e)}")
 
-    def _latest_session_column(self, column: str, game_group_id: str = None):
-        """Return *column* from the most recent game night session in the group
-        — the row with the greatest session_date, i.e. the same row
-        _get_game_night_sessions would return first — or None when the group
-        has no sessions.  A minimal read_table query: the cutoff helpers below
-        need one date column, not the fully-enriched session payload (which
-        runs per-session game-detail and username lookups)."""
-        combined_filter = []
-        if game_group_id is not None:
-            combined_filter.append(
-                {"col": "game_group_external_id", "op": "=", "val": game_group_id}
-            )
-        rows = self.db_service.read_table(
-            table_name="game_night_sessions",
-            filter_criteria=combined_filter,
-            columns=[column],
-            sort_by="session_date",
-            sort_order="DESC",
-            limit=1,
-        )
-        return rows[0].get(column) if rows else None
-
-    def _get_vote_cutoff(self, current_user: dict, game_group_id: str = None) -> datetime:
-        """Return the oldest timestamp that still counts as an active vote:
-        max(14 days ago, most recent game night session in the group)."""
-        fourteen_days_ago = datetime.now(timezone.utc) - timedelta(days=14)
-        latest_session_date = self._latest_session_column("created_at", game_group_id)
-        if latest_session_date:
-            if isinstance(latest_session_date, str):
-                latest_session_date = datetime.fromisoformat(latest_session_date)
-                if latest_session_date.tzinfo is None:
-                    latest_session_date = latest_session_date.replace(tzinfo=timezone.utc)
-            return max(fourteen_days_ago, latest_session_date)
-        return fourteen_days_ago
-
     def _get_vote_counts(self, game_ids: str, current_user: dict, game_group_id: str = None):
         try:
             parsed_ids = None
@@ -367,7 +337,7 @@ class GameNightRouter:
                         )
                     parsed_ids.append(part.strip())
 
-            cutoff = self._get_vote_cutoff(current_user, game_group_id)
+            cutoff = self.vote_window.active_cutoff(game_group_id)
             counts = self._vote_counts_by_game(
                 game_ids=parsed_ids, cutoff=cutoff, game_group_id=game_group_id
             )
@@ -391,7 +361,7 @@ class GameNightRouter:
         username is exposed — never the vote value or which game was voted on.
         """
         try:
-            cutoff = self._get_vote_cutoff(current_user, game_group_id)
+            cutoff = self.vote_window.active_cutoff(game_group_id)
             where_group = "AND v.game_group_external_id = %s" if game_group_id is not None else ""
             query = f"""
                 SELECT DISTINCT COALESCE(NULLIF(u.username, ''), v.user_email) AS username
@@ -416,7 +386,7 @@ class GameNightRouter:
 
     def _get_requested_games(self, limit: int, current_user: dict, game_group_id: str = None):
         try:
-            cutoff = self._get_vote_cutoff(current_user, game_group_id)
+            cutoff = self.vote_window.active_cutoff(game_group_id)
 
             # Count active votes per game within the window (single aggregate query)
             counts = self._vote_counts_by_game(cutoff=cutoff, game_group_id=game_group_id)
@@ -490,8 +460,8 @@ class GameNightRouter:
         defaults to next Tuesday 18:00), and an uncapped future cutoff would
         hide every discussion comment."""
         now = datetime.now(timezone.utc)
-        fourteen_days_ago = now - timedelta(days=14)
-        latest_session_date = self._latest_session_column("session_date", game_group_id)
+        fourteen_days_ago = now - timedelta(days=VOTE_WINDOW_DAYS)
+        latest_session_date = self.vote_window.latest_session_column("session_date", game_group_id)
         if latest_session_date:
             if isinstance(latest_session_date, str):
                 latest_session_date = datetime.fromisoformat(latest_session_date)
@@ -593,8 +563,9 @@ class GameNightRouter:
         Args:
             game_ids: Optional list of external (GUID7 UUID) game ids to restrict
                 the count to. When None, every game with an active vote is included.
-            cutoff: Oldest timestamp that still counts as an active vote.
-                Defaults to 14 days ago.
+            cutoff: Oldest timestamp that still counts as an active vote —
+                callers pass VoteWindow.active_cutoff(). Falls back to a bare
+                14 days ago if omitted.
             game_group_id: Optional external (GUID7 UUID) game group id to scope
                 the count to.
 
