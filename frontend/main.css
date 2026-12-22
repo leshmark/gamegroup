@@ -648,18 +648,15 @@ footer {
 .game-card-front,
 .game-card-back {
     width: 100%;
-    height: 100%;
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
     -moz-backface-visibility: hidden;
-    position: absolute;
-    top: 0;
-    left: 0;
     box-sizing: border-box;
     background: white; /* explicit opaque background prevents see-through in Firefox */
 }
 
 .game-card-front {
+    position: relative; /* stays in normal flow so the card sizes to its content: with both faces absolute the card pinned to min-height and tall mobile content spilled out of the box, covering the bottom pagination so taps hit the card and flipped it instead of paging */
     z-index: 2;
     display: flex;
     flex-direction: row-reverse;
@@ -668,6 +665,14 @@ footer {
     background: white;
     border-radius: 8px;
     /* overflow: hidden removed — breaks backface-visibility in Firefox */
+}
+
+.game-card-back {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0; /* stretch to the card box (sized by the front face) — percentage height wouldn't resolve against the auto-height card */
 }
 
 .game-card-container:hover .game-card {
@@ -2062,18 +2067,15 @@ footer {
 .game-card-front,
 .game-card-back {
     width: 100%;
-    height: 100%;
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
     -moz-backface-visibility: hidden;
-    position: absolute;
-    top: 0;
-    left: 0;
     box-sizing: border-box;
     background: white; /* explicit opaque background prevents see-through in Firefox */
 }
 
 .game-card-front {
+    position: relative; /* stays in normal flow so the card sizes to its content: with both faces absolute the card pinned to min-height and tall mobile content spilled out of the box, covering the bottom pagination so taps hit the card and flipped it instead of paging */
     z-index: 2;
     display: flex;
     flex-direction: row-reverse;
@@ -2082,6 +2084,14 @@ footer {
     background: white;
     border-radius: 8px;
     /* overflow: hidden removed — breaks backface-visibility in Firefox */
+}
+
+.game-card-back {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0; /* stretch to the card box (sized by the front face) — percentage height wouldn't resolve against the auto-height card */
 }
 
 .game-card-container:hover .game-card {
