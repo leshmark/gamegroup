@@ -1190,7 +1190,7 @@ game_groups }o.u...o{ game_night_comments : "external_id → game_group_external
 ### TODOs
 
 ##### Functionality
-- N/A
+- [ ] TODO: Fix issue where on mobile browsers the front of the bottom-most game library card has a click area that overlaps the pagination buttons, causing the card to flip when attempting to move to another page of results.
 
 ##### Security
 - [ ] TODO: Ensure post-quantum crypto such as X25519MLKEM768 is used for all cryptography, including JWT signing and magic link generation. The current `HS256` symmetric signing is not post-quantum secure.
@@ -1206,6 +1206,39 @@ game_groups }o.u...o{ game_night_comments : "external_id → game_group_external
 
 ##### Deployment/Configuration
 - [ ] TODO: Make options for remote hosting deployment 
+- [ ] TODO: Front the site with SiteProxy (`../siteproxy`) — move ACME to webroot and restore real client IPs. SiteProxy is already running (host `:9080`/`:9443`, container `:80`/`:443`) and rosters this stack as `gamegroup-prod`, reading `DOMAIN`/`HTTP_PORT`/`HTTPS_PORT`/`CERT_PATH` from this project's `.env.prod` (its compose mounts `../gamegroup` read-only). The router still forwards external `:80/:443` → `:8082/:8443`; until that forward moves to `:9080/:9443`, the webroot steps below cannot be tested — keep the current standalone method working until the cutover.
+  - [ ] `Makefile` `cert-prod` (line 158): replace the standalone authenticator with webroot. Tokens land in this repo's `acme-challenge/` (already committed), which SiteProxy serves at `/.well-known/acme-challenge/` on both its `:80` and `:443` servers for rostered hosts:
+
+        $(DOCKER) run --rm \
+                -v $(CERT_PATH):/etc/letsencrypt \
+                -v $(PWD)/acme-challenge:/var/www/acme-challenge \
+                certbot/certbot certonly \
+                --webroot -w /var/www/acme-challenge \
+                --preferred-challenges http \
+                --email $(EMAIL) --agree-tos --no-eff-email \
+                -d $(DOMAIN)
+
+        (drops `-it`, `--network host`, and the `--http-01-port/--https-port` flags — certbot no longer binds any port; the webroot mount must be read-write so certbot can write the token. Keep the existing `chown` and `ln -s $(DOMAIN) certificate` follow-up lines unchanged.)
+  - [ ] `Makefile`: **add** a `cert-renewal` target — none exists today (`.PHONY`, line 46, lists only `cert-dev cert-prod`; add it there too):
+
+        cert-renewal: ## Renew prod certs, then reload SiteProxy (nginx loads certs at config load)
+                $(DOCKER) run --rm \
+                        -v $(CERT_PATH):/etc/letsencrypt \
+                        -v $(PWD)/acme-challenge:/var/www/acme-challenge \
+                        certbot/certbot renew
+                docker exec siteproxy nginx -s reload
+                -$(DOCKER_COMPOSE) $(DOCKER_FILES) restart frontend
+
+        A certbot `--deploy-hook` is not usable here: the certbot container has no Docker CLI or socket, so the reload must run on the host after renewal. SiteProxy needs the reload because nginx loads certificate files at config load, not per connection; the frontend restart refreshes its own copy under `/etc/letsencrypt`.
+  - [ ] `certs.prod/renewal/gamegroup.marklesh.com.conf`: no manual edit — certbot rewrites `authenticator = standalone` (+ `http01_port = 8082`) into `webroot` + `webroot_path` the first time `cert-prod` runs with `--webroot`, and `renew` then inherits it. Verify the file after that first run.
+  - [ ] `frontend/nginx.conf`: add to the `http { }` context, next to `limit_req_zone`:
+
+        set_real_ip_from 172.17.0.0/16;   # SiteProxy's bridge; check `docker network inspect siteproxy_default` for its actual subnet
+        real_ip_header X-Forwarded-For;
+        real_ip_recursive on;
+
+        Without these, after cutover `$remote_addr` is SiteProxy's bridge IP: the `auth_action` `limit_req` zone (keyed `$binary_remote_addr`, 5r/m) would throttle every visitor as a single client, and access/audit logs lose real client IPs.
+  - [ ] Cutover order: (1) apply the Makefile + nginx.conf edits and redeploy the frontend; (2) move the router port-forwards to `:80→:9080`, `:443→:9443` (the old `:8082/:8443` forwards go away — the prod stack stops being publicly addressed but keeps serving host/LAN on those ports); (3) `make ENVIRONMENT=prod cert-renewal` — exercises the webroot path and flips the renewal config; (4) confirm `openssl s_client -servername gamegroup.marklesh.com -connect <public-ip>:443` still presents the Let's Encrypt cert and frontend access logs show real client IPs.
 
 ##### Code Quality/Maintainability
 - N/A
