@@ -1190,7 +1190,7 @@ game_groups }o.u...o{ game_night_comments : "external_id → game_group_external
 ### TODOs
 
 ##### Functionality
-- [ ] TODO: Fix issue where on mobile browsers the front of the bottom-most game library card has a click area that overlaps the pagination buttons, causing the card to flip when attempting to move to another page of results.
+- N/A
 
 ##### Security
 - [ ] TODO: Ensure post-quantum crypto such as X25519MLKEM768 is used for all cryptography, including JWT signing and magic link generation. The current `HS256` symmetric signing is not post-quantum secure.
