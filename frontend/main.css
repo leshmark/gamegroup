@@ -671,7 +671,8 @@ footer {
     position: absolute;
     top: 0;
     left: 0;
-    height: 100%;
+    right: 0;
+    bottom: 0; /* stretch to the card box (sized by the front face) — percentage height wouldn't resolve against the auto-height card */
 }
 
 .game-card-container:hover .game-card {
@@ -2089,7 +2090,8 @@ footer {
     position: absolute;
     top: 0;
     left: 0;
-    height: 100%;
+    right: 0;
+    bottom: 0; /* stretch to the card box (sized by the front face) — percentage height wouldn't resolve against the auto-height card */
 }
 
 .game-card-container:hover .game-card {
