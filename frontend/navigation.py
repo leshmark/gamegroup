@@ -10,7 +10,15 @@ from utils import Utils
 class Navigation:
     """Handles navigation and section display"""
 
-    def __init__(self, current_user, user_admin, games_grid, user_login, game_night=None):
+    def __init__(
+        self,
+        current_user,
+        user_admin,
+        games_grid,
+        user_login,
+        game_night=None,
+        games_library=None,
+    ):
         """
         Initialize the Navigation class
 
@@ -20,12 +28,15 @@ class Navigation:
             games_grid: GamesGrid instance for loading games
             user_login: UserLogin instance for user operations
             game_night: GameNight instance for game night section
+            games_library: GamesLibrary instance (add-game forms; their owner
+                dropdowns re-fetch members when the group switcher changes)
         """
         self.current_user = current_user
         self.user_admin = user_admin
         self.games_grid = games_grid
         self.user_login = user_login
         self.game_night = game_night
+        self.games_library = games_library
         self.utils = Utils()
         window.bind("hashchange", lambda e: self.update_navigation())
         # Nav group switcher state
@@ -142,6 +153,10 @@ class Navigation:
             self.game_night.load()
         elif hash_value == "games":
             self.games_grid.load_games()
+            # Re-fill the owner dropdowns of any add-game form left open —
+            # they list the newly selected group's members, not the old one.
+            if self.games_library:
+                self.games_library.refresh_open_owner_dropdowns()
 
     def _update_nav_visibility(self):
         """Show/hide the login/logout links, permission-gated nav items, and the group switcher."""

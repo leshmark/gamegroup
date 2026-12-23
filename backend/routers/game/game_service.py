@@ -60,6 +60,67 @@ class GameDataService:
             ],
         )
 
+    def _canonical_user_emails(self, identifiers: List[str]):
+        """Map each identifier to its canonical ``users.email``.
+
+        ``games_users.user_email`` is a *soft link* to ``users.email``, so every
+        junction write must go through this map: the free-text owner inputs
+        ("Carla", "lesh") that used to land in that column are what broke the
+        owner-membership filter (``owner_email IN member_emails`` never matched
+        a display name).  Accepts an email or a username, any case; returns
+        ``(resolved, unknown)`` preserving order.
+        """
+        users = self.db_service.read_table("users", columns=["email", "username"])
+        by_key = {}
+        for u in users:
+            email = (u.get("email") or "").strip()
+            if not email:
+                continue
+            by_key.setdefault(email.lower(), email)
+            username = (u.get("username") or "").strip()
+            if username:
+                by_key.setdefault(username.lower(), email)
+
+        resolved: List[str] = []
+        unknown: List[str] = []
+        seen = set()
+        for raw in identifiers:
+            value = (raw or "").strip()
+            if not value:
+                continue
+            canonical = by_key.get(value.lower())
+            if canonical is None:
+                unknown.append(value)
+            elif canonical not in seen:
+                seen.add(canonical)
+                resolved.append(canonical)
+        return resolved, unknown
+
+    def find_unknown_users(self, identifiers: Optional[List[str]]) -> List[str]:
+        """Identifiers in *identifiers* that match no users row (email or
+        username, case-insensitive).  Callers validate *before* writing so a
+        bad owner can't leave a half-created game behind."""
+        _, unknown = self._canonical_user_emails(identifiers or [])
+        return unknown
+
+    @staticmethod
+    def unknown_users_detail(unknown: List[str]) -> str:
+        """Shared 400-detail wording for unresolvable user identifiers."""
+        return (
+            "Unknown owner(s): "
+            + ", ".join(unknown)
+            + " — owners must be an existing user (username or email)"
+        )
+
+    def validate_owner_known(self, owner: Optional[str]) -> None:
+        """Raise 400 unless *owner* resolves to an existing account (empty
+        means "owner not being set", which is always allowed)."""
+        unknown = self.find_unknown_users([owner] if owner else [])
+        if unknown:
+            raise HTTPException(
+                status_code=400, detail=self.unknown_users_detail(unknown)
+            )
+
     def replace_games_users_role(
         self, game_id: str, role: str, emails: Optional[List[str]]
     ) -> None:
@@ -68,8 +129,21 @@ class GameDataService:
         ``games`` no longer stores owner/favorited_by, so the junction table is the
         single source of truth: setting the owner (or the favorite set) deletes the
         role's existing rows and inserts the new ones.  ``emails`` may be None
-        (clear the role) or a list of emails.
+        (clear the role) or a list of emails or usernames; each entry is resolved
+        to its canonical ``users.email`` before it is written (see
+        ``_canonical_user_emails``).  For ``owner`` an unresolvable entry raises
+        400 *before* any rows are touched; for ``favorite`` stale client lists
+        may reference since-deleted accounts, so unknown entries are dropped
+        instead of failing the whole set.
         """
+        emails = [e for e in (emails or []) if e]
+        resolved, unknown = self._canonical_user_emails(emails)
+        if unknown and role == "owner":
+            raise HTTPException(
+                status_code=400, detail=self.unknown_users_detail(unknown)
+            )
+        emails = resolved
+
         existing = self._games_users_rows(game_id, role)
         if existing:
             identifiers = [
@@ -87,7 +161,6 @@ class GameDataService:
                     detail=f"Failed to clear games_users role {role!r}: {errors[0]['error']}",
                 )
 
-        emails = [e for e in (emails or []) if e]
         if not emails:
             return
 

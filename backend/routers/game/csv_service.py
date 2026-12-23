@@ -68,6 +68,17 @@ class CSVService:
                     )
                     continue
 
+                # Reject unknown owners before the games upsert so a bad row
+                # never lands a game with no owner row (the junction write
+                # resolves usernames to canonical emails).
+                if row.get("owner"):
+                    unknown = self.game_service.find_unknown_users([row["owner"]])
+                    if unknown:
+                        errors.append(
+                            f"Row {row_num}: {self.game_service.unknown_users_detail(unknown)}"
+                        )
+                        continue
+
                 data_fields = {
                     "title": row["title"],
                     "min_players": min_players,

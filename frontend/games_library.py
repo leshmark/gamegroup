@@ -4,6 +4,7 @@ from browser import ajax, document, timer
 from browser.local_storage import storage
 
 from config import BASE_URL
+from utils import Utils
 
 
 class GamesLibrary:
@@ -17,6 +18,7 @@ class GamesLibrary:
             games_grid: GamesGrid instance for reloading games after operations
         """
         self.games_grid = games_grid
+        self.utils = Utils()
         document["add-game-btn"].bind("click", lambda e: self.show_add_game_form())
         document["add-game-by-bgg-btn"].bind(
             "click", lambda e: self.show_add_game_by_bgg_form()
@@ -40,7 +42,9 @@ class GamesLibrary:
                 </div>
                 <div class="form-group">
                     <label for="game-owner">Owner: *</label>
-                    <input type="text" id="game-owner" name="owner" required placeholder="Owner username">
+                    <select id="game-owner" name="owner" required>
+                        <option value="">Loading members…</option>
+                    </select>
                 </div>
                 <div class="form-group">
                     <label for="game-min-players">Minimum Players: *</label>
@@ -83,6 +87,8 @@ class GamesLibrary:
         if cancel_btn:
             cancel_btn.bind("click", lambda e: self.hide_add_game_form())
 
+        self._load_owner_options("game-owner")
+
     def hide_add_game_form(self):
         """Hide the add game form"""
         form_container = document["add-game-form-container"]
@@ -103,7 +109,7 @@ class GamesLibrary:
         form_html = """
         <div class="csv-upload-form">
             <h3>Import Games from CSV</h3>
-            <p>Upload a CSV file to bulk import games. Required columns: title, owner, min_players, max_players</p>
+            <p>Upload a CSV file to bulk import games. Required columns: title, owner (username or email of a group member), min_players, max_players</p>
             <form id="csv-upload-form">
                 <div class="form-group">
                     <label for="csv-file">Select CSV File:</label>
@@ -162,7 +168,9 @@ class GamesLibrary:
                 </div>
                 <div class="form-group">
                     <label for="game-bgg-owner">Owner: *</label>
-                    <input type="text" id="game-bgg-owner" name="owner" required placeholder="Owner username">
+                    <select id="game-bgg-owner" name="owner" required>
+                        <option value="">Loading members…</option>
+                    </select>
                 </div>
                 <div class="form-actions">
                     <button type="submit" class="submit-btn">Add Game from BGG</button>
@@ -188,6 +196,60 @@ class GamesLibrary:
         cancel_btn = document["cancel-add-game-by-bgg"]
         if cancel_btn:
             cancel_btn.bind("click", lambda e: self.hide_add_game_by_bgg_form())
+
+        self._load_owner_options("game-bgg-owner")
+
+    def refresh_open_owner_dropdowns(self):
+        """Re-fetch owner options for whichever add form is currently open.
+
+        Called by the nav group switcher after it changes the selected group:
+        an already-open form's dropdown would otherwise keep listing the
+        previous group's members (the member fetch reads
+        ``storage['game_group_id']`` at request time)."""
+        for select_id in ("game-owner", "game-bgg-owner"):
+            if document.get(selector="#" + select_id):
+                self._load_owner_options(select_id)
+
+    def _load_owner_options(self, select_id):
+        """Fill the owner dropdown with the selected group's members.
+
+        The posted value is the member's *email*: ``games_users.user_email`` is
+        a soft link to ``users.email``, and the old free-text owner box let
+        display names ("Carla", "lesh") land there, which silently broke the
+        owner-membership filter on group library views.  The backend now also
+        resolves/rejects on write, but the dropdown stops the bad input at the
+        source.
+        """
+
+        def on_complete(req):
+            select = document.get(selector="#" + select_id)
+            if not select:
+                return  # form closed while the request was in flight
+            if req.status != 200:
+                select[0].innerHTML = "<option value=''>Could not load members</option>"
+                return
+            members = json.loads(req.text).get("members", [])
+            options = ["<option value=''>Select owner…</option>"]
+            for m in sorted(
+                members,
+                key=lambda m: (m.get("username") or m.get("email") or "").lower(),
+            ):
+                email = m.get("email") or ""
+                label = (m.get("username") or "").strip() or email
+                options.append(
+                    "<option value='{}'>{}</option>".format(email, label)
+                )
+            select[0].innerHTML = "".join(options)
+
+        req = ajax.Ajax()
+        req.bind("complete", on_complete)
+        req.open(
+            "GET",
+            f"{BASE_URL}/api/v1/game-night/group-members{self.utils.group_suffix(sep='?')}",
+            True,
+        )
+        req.set_header("Authorization", f"Bearer {storage.get('auth_token', '')}")
+        req.send()
 
     def hide_add_game_by_bgg_form(self):
         """Hide the add game by BGG link form"""

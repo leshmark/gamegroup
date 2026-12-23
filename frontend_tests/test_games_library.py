@@ -51,6 +51,69 @@ class TestGamesLibrary:
 
     def open_add_form(self):
         self.h.click("#add-game-btn")
+        self._answer_owners()
+
+    def open_bgg_form(self):
+        self.h.click("#add-game-by-bgg-btn")
+        self._answer_owners()
+
+    def _answer_owners(self):
+        # Opening an add form GETs the group members for the owner dropdown;
+        # answer it and clear the queue so the form's own request stays at
+        # index 0 for the assertions below.
+        members = {"members": [{"email": "ada@example.com", "username": "Ada"}]}
+        self.h.respond(200, members, index=0)
+        self.h.ajax.reset()
+
+    def test_refresh_refills_open_form_for_current_group(self):
+        # The nav group switcher calls refresh_open_owner_dropdowns; an open
+        # form's dropdown must re-fetch members for the NEW group.
+        self.h.click("#add-game-btn")
+        self.h.respond(
+            200, {"members": [{"email": "old@example.com", "username": "Old"}]}, index=0
+        )
+        assert "old@example.com" in self.h.get("#game-owner").innerHTML
+
+        self.h.set_group("grp-2")
+        self.library.refresh_open_owner_dropdowns()
+        # Index 1: index 0 was the click's fetch (answered above).
+        req = self.h.request(1)
+        assert req.url.endswith("/api/v1/game-night/group-members?game_group_id=grp-2")
+        self.h.respond(
+            200, {"members": [{"email": "new@example.com", "username": "New"}]}
+        )
+        html = self.h.get("#game-owner").innerHTML
+        assert "new@example.com" in html and "old@example.com" not in html
+
+    def test_refresh_noop_when_no_form_open(self):
+        self.h.click("#add-game-btn")
+        self.h.ajax.reset()
+        self.library.hide_add_game_form()
+        self.library.refresh_open_owner_dropdowns()
+        assert self.h.requests == []
+
+    def test_owner_dropdown_lists_group_members(self):
+        # The owner field is a select fed by the group-members endpoint; the
+        # posted value must be the member email (games_users.user_email is a
+        # soft link to users.email — free-text names there broke group filters).
+        self.h.set_group("grp-9")
+        self.h.click("#add-game-btn")
+        req = self.h.request(0)
+        assert req.url.endswith("/api/v1/game-night/group-members?game_group_id=grp-9")
+        assert "Authorization" in req.headers
+        self.h.respond(200, {"members": [
+            {"email": "zed@example.com", "username": "Zed"},
+            {"email": "ada@example.com", "username": "Ada"},
+        ]})
+        html = self.h.get("#game-owner").innerHTML
+        assert '<option value="ada@example.com">Ada</option>' in html
+        assert '<option value="zed@example.com">Zed</option>' in html
+        assert html.index("ada@example.com") < html.index("zed@example.com")  # sorted
+        # Members request doesn't count toward the form's own submit request.
+        self.fill_add_form(owner="ada@example.com")
+        self.h.submit("#add-game-form")
+        body = self.h.request_body_json(1)
+        assert body["owner"] == "ada@example.com"
 
     def fill_add_form(self, title="El Dorado", owner="Ada", min_p="2", max_p="4"):
         self.h.set_value("#game-title", f" {title} ")
@@ -135,13 +198,13 @@ class TestGamesLibrary:
     # -- BGG add --------------------------------------------------------------------
 
     def test_bgg_add_validation(self):
-        self.h.click("#add-game-by-bgg-btn")
+        self.open_bgg_form()
         self.h.submit("#add-game-by-bgg-form")
         assert self.h.text("#add-game-by-bgg-message") == "BGG URL and owner are required"
         assert self.h.requests == []
 
     def test_bgg_add_success_hides_and_reloads_after_delay(self):
-        self.h.click("#add-game-by-bgg-btn")
+        self.open_bgg_form()
         self.h.set_value("#game-bgg-url", "https://boardgamegeek.com/boardgame/1")
         self.h.set_value("#game-bgg-owner", "Ada")
         self.h.submit("#add-game-by-bgg-form")
@@ -159,7 +222,7 @@ class TestGamesLibrary:
         assert self.grid.reloads == [3]
 
     def test_bgg_add_404_has_its_own_message(self):
-        self.h.click("#add-game-by-bgg-btn")
+        self.open_bgg_form()
         self.h.set_value("#game-bgg-url", "https://boardgamegeek.com/nope")
         self.h.set_value("#game-bgg-owner", "Ada")
         self.h.submit("#add-game-by-bgg-form")

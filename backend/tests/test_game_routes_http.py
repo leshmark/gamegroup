@@ -148,13 +148,68 @@ class TestGameUpsertHttp:
         before = len(self.fake.rows("games"))
         r = self.client.post(
             "/api/v1/game",
-            json={"game_id": Ids.GAME_CAT, "favorited_by": ["fan@example.com"]},
+            json={"game_id": Ids.GAME_CAT, "favorited_by": [Emails.VIEWER]},
             headers=self.harness.headers_for(Emails.CONTRIBUTOR),
         )
         assert r.status_code == 200
         assert len(self.fake.rows("games")) == before
         assert any(
-            row["role"] == "favorite" and row["user_email"] == "fan@example.com"
+            row["role"] == "favorite" and row["user_email"] == Emails.VIEWER
+            for row in self.fake.rows("games_users")
+        )
+
+    def test_owner_username_resolved_to_email(self):
+        # Owner used to be free text; usernames posted as owner must be stored
+        # in the junction table as the canonical users.email.
+        r = self.client.post(
+            "/api/v1/game",
+            json={
+                "title": "Owned Game",
+                "min_players": 1,
+                "max_players": 4,
+                "owner": "Owner User",
+            },
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
+        )
+        assert r.status_code == 200
+        game_id = r.json()["game_id"]
+        assert any(
+            row["role"] == "owner"
+            and row["user_email"] == Emails.OWNER
+            and row["game_external_id"] == game_id
+            for row in self.fake.rows("games_users")
+        )
+
+    def test_favorite_username_resolved_to_email(self):
+        r = self.client.post(
+            "/api/v1/game",
+            json={"game_id": Ids.GAME_CAT, "favorited_by": ["View User"]},
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
+        )
+        assert r.status_code == 200
+        assert any(
+            row["role"] == "favorite" and row["user_email"] == Emails.VIEWER
+            for row in self.fake.rows("games_users")
+        )
+
+    def test_unknown_owner_rejected_without_partial_write(self):
+        # Owner validation runs before the games upsert: a rejected request
+        # must not leave a half-created game behind.
+        r = self.client.post(
+            "/api/v1/game",
+            json={
+                "title": "Ghost Game",
+                "min_players": 1,
+                "max_players": 4,
+                "owner": "Ghost Person",
+            },
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
+        )
+        assert r.status_code == 400
+        assert "Unknown owner" in r.json()["detail"]
+        assert not any(g["title"] == "Ghost Game" for g in self.fake.rows("games"))
+        assert not any(
+            row["role"] == "owner" and row["user_email"] == "Ghost Person"
             for row in self.fake.rows("games_users")
         )
 

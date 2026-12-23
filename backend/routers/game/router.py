@@ -225,6 +225,12 @@ class GameRouter:
 
     def _upsert_game(self, game: GameCreate, current_user: dict):
         try:
+            # Validate the owner before touching the games table: a bad owner
+            # must not leave a half-created game behind.  The junction write
+            # itself resolves usernames to canonical emails (GameDataService).
+            if game.owner is not None:
+                self.game_service.validate_owner_known(game.owner)
+
             if game.game_id is not None:
                 # game_id carries the external GUID7 id of the game to update
                 key_fields = {"external_id": game.game_id}
@@ -292,6 +298,10 @@ class GameRouter:
 
     def _upsert_game_by_bgg_link(self, request: AddGameByBGGLink, current_user: dict):
         try:
+            # Validate the owner before the (expensive) BGG fetch; the
+            # junction write resolves it to the canonical users.email.
+            self.game_service.validate_owner_known(request.owner)
+
             logger.info(f"Fetching game data from BGG URL: {request.bgg_url}")
 
             game_data = None
