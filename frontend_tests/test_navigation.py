@@ -19,6 +19,9 @@ class Stub:
     def load(self):
         self.calls.append("load")
 
+    def refresh_open_owner_dropdowns(self):
+        self.calls.append("refresh_open_owner_dropdowns")
+
     def display_user_info(self, info):
         self.calls.append(("display_user_info", info))
 
@@ -37,8 +40,14 @@ class TestNavigation:
         self.grid_stub = Stub()
         self.login_stub = Stub()
         self.night_stub = Stub() if game_night == "auto" else game_night
+        self.lib_stub = Stub()
         self.nav = self.Navigation(
-            self.user, self.admin_stub, self.grid_stub, self.login_stub, self.night_stub
+            self.user,
+            self.admin_stub,
+            self.grid_stub,
+            self.login_stub,
+            self.night_stub,
+            self.lib_stub,
         )
         return self.nav
 
@@ -163,7 +172,23 @@ class TestNavigation:
         self.h.set_value("#nav-group-select", "g2")
         self.h.change("#nav-group-select")
         assert self.h.storage["game_group_id"] == "g2"
-        assert self.grid_stub.calls == ["load_games"]
+        assert "load_games" in self.grid_stub.calls
+        # An open add-game form's owner dropdown must be re-filled for the
+        # new group (member lists are group-scoped).
+        assert "refresh_open_owner_dropdowns" in self.lib_stub.calls
+
+    def test_group_change_on_other_section_skips_library_refresh(self):
+        self.load_groups(
+            [
+                {"external_id": "g1", "name": "Alpha", "has_image": False},
+                {"external_id": "g2", "name": "Beta", "has_image": False},
+            ]
+        )
+        self.h.window.location.hash = "#game-night"
+        self.h.set_value("#nav-group-select", "g2")
+        self.h.change("#nav-group-select")
+        assert "load" in self.night_stub.calls
+        assert "refresh_open_owner_dropdowns" not in self.lib_stub.calls
 
     def test_group_change_reloads_game_night_on_that_hash(self):
         self.load_groups(

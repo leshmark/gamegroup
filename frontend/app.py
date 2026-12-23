@@ -43,6 +43,7 @@ class App:
             self.games_grid,
             self.user_login,
             self.game_night,
+            self.games_library,
         )
 
         self.navigation.update_navigation()

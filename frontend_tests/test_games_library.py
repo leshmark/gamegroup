@@ -65,6 +65,33 @@ class TestGamesLibrary:
         self.h.respond(200, members, index=0)
         self.h.ajax.reset()
 
+    def test_refresh_refills_open_form_for_current_group(self):
+        # The nav group switcher calls refresh_open_owner_dropdowns; an open
+        # form's dropdown must re-fetch members for the NEW group.
+        self.h.click("#add-game-btn")
+        self.h.respond(
+            200, {"members": [{"email": "old@example.com", "username": "Old"}]}, index=0
+        )
+        assert "old@example.com" in self.h.get("#game-owner").innerHTML
+
+        self.h.set_group("grp-2")
+        self.library.refresh_open_owner_dropdowns()
+        # Index 1: index 0 was the click's fetch (answered above).
+        req = self.h.request(1)
+        assert req.url.endswith("/api/v1/game-night/group-members?game_group_id=grp-2")
+        self.h.respond(
+            200, {"members": [{"email": "new@example.com", "username": "New"}]}
+        )
+        html = self.h.get("#game-owner").innerHTML
+        assert "new@example.com" in html and "old@example.com" not in html
+
+    def test_refresh_noop_when_no_form_open(self):
+        self.h.click("#add-game-btn")
+        self.h.ajax.reset()
+        self.library.hide_add_game_form()
+        self.library.refresh_open_owner_dropdowns()
+        assert self.h.requests == []
+
     def test_owner_dropdown_lists_group_members(self):
         # The owner field is a select fed by the group-members endpoint; the
         # posted value must be the member email (games_users.user_email is a

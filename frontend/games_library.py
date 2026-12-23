@@ -199,6 +199,17 @@ class GamesLibrary:
 
         self._load_owner_options("game-bgg-owner")
 
+    def refresh_open_owner_dropdowns(self):
+        """Re-fetch owner options for whichever add form is currently open.
+
+        Called by the nav group switcher after it changes the selected group:
+        an already-open form's dropdown would otherwise keep listing the
+        previous group's members (the member fetch reads
+        ``storage['game_group_id']`` at request time)."""
+        for select_id in ("game-owner", "game-bgg-owner"):
+            if document.get(selector="#" + select_id):
+                self._load_owner_options(select_id)
+
     def _load_owner_options(self, select_id):
         """Fill the owner dropdown with the selected group's members.
 
