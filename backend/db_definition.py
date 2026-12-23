@@ -37,6 +37,9 @@ class DatabaseDefinition:
         self.create_game_night_sessions_table()
         self.create_game_night_comments_table()
         self.create_games_users_table()
+        # One-shot repair of historical free-text values in games_users.user_email
+        # (runs after user seeding so accounts added via INITIAL_USERS resolve).
+        self.migrate_games_users_emails()
         # Read-compatibility view exposing the moved user fields alongside games.
         self.create_games_with_users_view()
         # Read-compatibility view exposing the moved authorizations alongside users.
@@ -606,6 +609,76 @@ class DatabaseDefinition:
             conn.rollback()
             self.logger.exception(
                 "Error creating games_users table")
+            raise
+        finally:
+            conn.close()
+
+    def migrate_games_users_emails(self):
+        """One-shot repair of historical free-text games_users.user_email values.
+
+        The owner field used to be a free-text box (frontend forms, CSV import),
+        so junction rows stored display names ("Carla", "lesh") instead of the
+        soft-linked ``users.email`` — the owner-membership filter
+        (``owner_email IN member_emails``) then silently dropped those games from
+        group views.  Rewrites any games_users value that matches a known
+        username or email (case-insensitive) to the canonical ``users.email``.
+        Idempotent: rewritten rows no longer match the WHERE clause, and the
+        NOT EXISTS guard skips rows whose canonical twin already exists (PK
+        collision).  Values with no users row at all (non-member owners) cannot
+        be resolved — they are logged so an account can be created; this
+        migration picks them up on the next start.
+        """
+        conn = self.db_service.get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE games_users gu
+                       SET user_email = u.email
+                      FROM users u
+                     WHERE (lower(gu.user_email) = lower(u.username)
+                            OR lower(gu.user_email) = lower(u.email))
+                       AND gu.user_email <> u.email
+                       AND NOT EXISTS (
+                           SELECT 1 FROM games_users g2
+                            WHERE g2.game_external_id = gu.game_external_id
+                              AND g2.user_email = u.email
+                              AND g2.role = gu.role
+                       )
+                    """
+                )
+                fixed = cursor.rowcount
+                cursor.execute(
+                    """
+                    SELECT DISTINCT gu.user_email
+                      FROM games_users gu
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM users u
+                          WHERE lower(u.email) = lower(gu.user_email)
+                             OR lower(u.username) = lower(gu.user_email)
+                     )
+                     ORDER BY gu.user_email
+                    """
+                )
+                unresolved = [row[0] for row in cursor.fetchall()]
+                conn.commit()
+            if fixed:
+                self.logger.info(
+                    "Repaired %s games_users row(s): user_email rewritten to "
+                    "the canonical users.email",
+                    fixed,
+                )
+            if unresolved:
+                self.logger.warning(
+                    "games_users.user_email values with no matching users "
+                    "account (create one and restart to repair): %s",
+                    unresolved,
+                )
+        except psycopg2.Error:
+            conn.rollback()
+            self.logger.exception(
+                "Error repairing games_users user_email values"
+            )
             raise
         finally:
             conn.close()

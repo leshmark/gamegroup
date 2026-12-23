@@ -78,6 +78,28 @@ class TestCsvUpload:
         assert result["games_added"] == 1
         assert result["errors"] is None
 
+    def test_owner_username_resolved_to_email(self):
+        # The CSV owner column may name a user by username; the junction row
+        # must store the canonical users.email, not the free text.
+        body = "title,owner,min_players,max_players\nSolo,Owner User,1,1\n"
+        result = self._process("games.csv", body)
+        assert result["games_added"] == 1
+        assert any(
+            r.get("role") == "owner" and r.get("user_email") == Emails.OWNER
+            for r in self.fake.rows("games_users")
+        )
+
+    def test_unknown_owner_row_rejected(self):
+        # Unknown owners fail the row before the games upsert — no game
+        # without an owner row is left behind.
+        body = "title,owner,min_players,max_players\nGhost Game,ghost@example.com,2,4\n"
+        result = self._process("games.csv", body)
+        assert result["games_added"] == 0
+        assert len(result["errors"]) == 1
+        assert "Row 2" in result["errors"][0]
+        assert "Unknown owner" in result["errors"][0]
+        assert not any(g["title"] == "Ghost Game" for g in self.fake.rows("games"))
+
 
 class TestCsvDownload:
     def setup_method(self):
