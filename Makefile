@@ -155,11 +155,15 @@ cert-dev: ## Generate self-signed certificate for local development
 	@echo "  fullchain.pem - Certificate"
 
 
-# Webroot challenge via SiteProxy: tokens land in ./acme-challenge (mounted
-# read-write so certbot can write them), which SiteProxy serves at
-# /.well-known/acme-challenge/ on both its :80 and :443 servers for rostered
-# hosts. certbot binds no ports, so this no longer conflicts with the running
-# frontend (the old --standalone flow required stopping it).
+# Webroot challenge via SiteProxy: certbot's webroot plugin writes tokens to
+# ./acme-challenge/.well-known/acme-challenge/ (the webroot is mounted
+# read-write); SiteProxy's nginx uses `root` semantics for that location, so
+# it serves the same nested path on both its HTTP and HTTPS listener ports
+# for rostered hosts. certbot binds no ports, so this no longer conflicts
+# with the running frontend (the old --standalone flow required stopping it).
+# Re-running this target while the cert is still valid prints certbot's
+# interactive keep/renew prompt (pick 2), or run the same command with
+# --force-renewal when driving it non-interactively.
 cert-prod: ## Generate TLS certificate using certbot (webroot via SiteProxy) for DOMAIN
 	@echo "Generating TLS certificate for $(DOMAIN)..."
 	@mkdir -p $(CERT_PATH)/live/certificate
@@ -174,17 +178,18 @@ cert-prod: ## Generate TLS certificate using certbot (webroot via SiteProxy) for
 		--no-eff-email \
 		-d $(DOMAIN)
 	@sudo chown -R $(USER):$(USER) $(CERT_PATH)
-	@cd $(CERT_PATH)/live && ln -s $(DOMAIN) certificate
+	@cd $(CERT_PATH)/live && ln -sfn $(DOMAIN) certificate
 	@echo "Certificate generated in $(CERT_PATH)/live/certificate/"
 
 
 # Renewal runs the authenticator recorded in $(CERT_PATH)/renewal/<DOMAIN>.conf.
-# That file still says `standalone` until the first webroot run above rewrites
-# it, so the first post-cutover renewal needs:  make ENVIRONMENT=prod cert-renewal RENEW_FLAGS=--force-renewal
-# After that the flag is unnecessary. There is no certbot --deploy-hook here:
-# the certbot container has no Docker CLI or socket, so SiteProxy's reload runs
-# on the host (nginx loads certs at config load), and restarting the host-network
-# frontend refreshes its own copy under /etc/letsencrypt.
+# That file is webroot now (flipped by the webroot certonly run on 2026-12-27),
+# so plain `cert-renewal` works with no RENEW_FLAGS; the flag is only needed if
+# a future lineage ever gets created with a different authenticator. There is
+# no certbot --deploy-hook here: the certbot container has no Docker CLI or
+# socket, so SiteProxy's reload runs on the host (nginx loads certs at config
+# load), and restarting the host-network frontend refreshes its own copy under
+# /etc/letsencrypt.
 RENEW_FLAGS ?=
 cert-renewal: ## Renew prod certs, then reload SiteProxy (nginx loads certs at config load)
 	@if [ "$(ENVIRONMENT)" != "prod" ]; then \
