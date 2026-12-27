@@ -43,7 +43,7 @@ DOCKER := $(shell command -v docker 2>/dev/null || echo docker)
 # Detect docker compose command: prefer V2 plugin (docker compose), fall back to V1 (docker-compose)
 DOCKER_COMPOSE := $(shell if $(DOCKER) compose version >/dev/null 2>&1; then echo "$(DOCKER) compose"; elif command -v docker-compose >/dev/null 2>&1; then echo "docker-compose"; else echo "$(DOCKER) compose"; fi)
 
-.PHONY: help dev rebuild build up down restart logs logs-follow clean ps cert-dev cert-prod ruff ruff-format ruff-fix
+.PHONY: help dev rebuild build up down restart logs logs-follow clean ps cert-dev cert-prod cert-renewal ruff ruff-format ruff-fix
 .PHONY: db-backup db-restore sync-dev test test-backend test-frontend
 
 ##@ General
@@ -155,16 +155,19 @@ cert-dev: ## Generate self-signed certificate for local development
 	@echo "  fullchain.pem - Certificate"
 
 
-cert-prod: ## Generate TLS certificate using certbot for DOMAIN
+# Webroot challenge via SiteProxy: tokens land in ./acme-challenge (mounted
+# read-write so certbot can write them), which SiteProxy serves at
+# /.well-known/acme-challenge/ on both its :80 and :443 servers for rostered
+# hosts. certbot binds no ports, so this no longer conflicts with the running
+# frontend (the old --standalone flow required stopping it).
+cert-prod: ## Generate TLS certificate using certbot (webroot via SiteProxy) for DOMAIN
 	@echo "Generating TLS certificate for $(DOMAIN)..."
 	@mkdir -p $(CERT_PATH)/live/certificate
-	$(DOCKER) run -it --rm \
-		--network host \
+	$(DOCKER) run --rm \
 		-v $(CERT_PATH):/etc/letsencrypt \
+		-v $(PWD)/acme-challenge:/var/www/acme-challenge \
 		certbot/certbot certonly \
-		--standalone \
-		--http-01-port $(HTTP_PORT) \
-		--https-port $(HTTPS_PORT) \
+		--webroot -w /var/www/acme-challenge \
 		--preferred-challenges http \
 		--email $(EMAIL) \
 		--agree-tos \
@@ -173,5 +176,26 @@ cert-prod: ## Generate TLS certificate using certbot for DOMAIN
 	@sudo chown -R $(USER):$(USER) $(CERT_PATH)
 	@cd $(CERT_PATH)/live && ln -s $(DOMAIN) certificate
 	@echo "Certificate generated in $(CERT_PATH)/live/certificate/"
+
+
+# Renewal runs the authenticator recorded in $(CERT_PATH)/renewal/<DOMAIN>.conf.
+# That file still says `standalone` until the first webroot run above rewrites
+# it, so the first post-cutover renewal needs:  make ENVIRONMENT=prod cert-renewal RENEW_FLAGS=--force-renewal
+# After that the flag is unnecessary. There is no certbot --deploy-hook here:
+# the certbot container has no Docker CLI or socket, so SiteProxy's reload runs
+# on the host (nginx loads certs at config load), and restarting the host-network
+# frontend refreshes its own copy under /etc/letsencrypt.
+RENEW_FLAGS ?=
+cert-renewal: ## Renew prod certs, then reload SiteProxy (nginx loads certs at config load)
+	@if [ "$(ENVIRONMENT)" != "prod" ]; then \
+		echo "cert-renewal targets the prod stack and SiteProxy — run: make ENVIRONMENT=prod cert-renewal"; \
+		exit 1; \
+	fi
+	$(DOCKER) run --rm \
+		-v $(CERT_PATH):/etc/letsencrypt \
+		-v $(PWD)/acme-challenge:/var/www/acme-challenge \
+		certbot/certbot renew $(RENEW_FLAGS)
+	$(DOCKER) exec siteproxy nginx -s reload
+	-$(DOCKER_COMPOSE) -p gamegroup-${ENVIRONMENT} $(DOCKER_FILES) restart frontend
 
 
