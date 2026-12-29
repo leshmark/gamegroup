@@ -368,11 +368,29 @@ class Dataset:
             "created_at": now,
         }
         fake.seed_table("games", [cat, eldorado])
+        # Mirror the games_with_users view (owner rule 2026-12-29): display
+        # columns (owner, favorited_by, contributors) are username-keyed;
+        # owner_email/contributor_email are the email-bearing join keys the
+        # routes filter on but strip from every response.
         fake.seed_table(
             "games_with_users",
             [
-                {**cat, "owner_email": Emails.OWNER, "owner": "Owner User"},
-                {**eldorado, "owner_email": Emails.OWNER, "owner": "Owner User"},
+                {
+                    **cat,
+                    "owner_email": Emails.OWNER,
+                    "owner": "Owner User",
+                    "contributor_email": Emails.CONTRIBUTOR,
+                    "contributors": ["Contrib User"],
+                    "favorited_by": ["View User"],
+                },
+                {
+                    **eldorado,
+                    "owner_email": Emails.OWNER,
+                    "owner": "Owner User",
+                    "contributor_email": None,
+                    "contributors": None,
+                    "favorited_by": None,
+                },
             ],
         )
 

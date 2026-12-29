@@ -28,6 +28,34 @@ class RequestHelpers:
             for row in rows
         ]
 
+    # Columns that carry email addresses in raw view/table rows read by
+    # non-auth, non-admin routes.  They exist for server-side joins/filters
+    # (owner_email IN member_emails) or are stored data-layer keys, but must
+    # never be serialized to clients (owner rule 2026-12-29: emails are
+    # exposed only by auth/admin routes, and only where expressly needed).
+    EMAIL_FIELDS = frozenset(
+        {
+            "owner_email",
+            "contributor_email",
+            "attendees",
+            "logged_by",
+            "author_email",
+            "user_email",
+        }
+    )
+
+    def strip_email_fields(self, rows, fields=None):
+        """Return database rows with email-bearing keys removed.
+
+        Applied at the route boundary *after* the read, so neither a client's
+        ``columns=`` selection nor a future view column can put an email on
+        the wire from a non-auth/non-admin route.  Filtering happens on the
+        raw rows (filters run server-side against the DB, where the columns
+        still exist), so filtering/sorting on these columns still works.
+        """
+        drop = self.EMAIL_FIELDS if fields is None else frozenset(fields)
+        return [{k: v for k, v in row.items() if k not in drop} for row in rows]
+
     def extract_base_url(self, request: Request) -> str:
         """Reconstruct the public base URL the magic link should point at.
 

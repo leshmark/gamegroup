@@ -119,10 +119,15 @@ class GameCard:
                 if not self.game.get("favorited_by", [])
                 else self.game.get("favorited_by", [])
             )
-            current_user_email = repr(
-                self.current_user.current_user_info.get("email", "")
+            # The favorite round-trip speaks usernames (owner rule 2026-12-29):
+            # the view's favorited_by array is username-keyed and the toggle
+            # POSTs usernames back, so compare against the username — not the
+            # email, and not repr() of anything (a repr-vs-list comparison was
+            # the old bug that left fresh cards showing the empty heart).
+            current_user_username = self.current_user.current_user_info.get(
+                "username", ""
             )
-            is_favorited = current_user_email in list(favorited_by)
+            is_favorited = current_user_username in list(favorited_by)
             favorite_icon = "❤️" if is_favorited else "🤍"
             # Store favorited_by list in data attribute for efficient client-side toggling
             favorited_by_json = json.dumps(favorited_by)

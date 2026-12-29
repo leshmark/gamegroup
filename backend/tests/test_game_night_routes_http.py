@@ -7,6 +7,7 @@ result sets from ``fake.queue_sql(...)`` — one result set per
 ``cursor.execute()`` call, in call order.
 """
 
+import json
 from datetime import datetime, timezone
 
 from harness import Emails, Harness, Ids, TokenFactory
@@ -35,6 +36,12 @@ class TestSessionsHttp:
         details = session["games_played_details"]
         assert len(details) == 1
         assert details[0]["title"] == "Cat &lt;b&gt;Cafe&lt;/b&gt; &amp; Co"
+        # Route boundary strip (owner rule 2026-12-29): the raw attendee email
+        # array and logged_by never make the wire; attendee_names is the
+        # display form.
+        assert "attendees" not in session
+        assert "logged_by" not in session
+        assert "@" not in json.dumps(body)
 
     def test_list_scoped_to_other_group(self):
         # OWNER is a member of Other; the seeded session lives in Default.
@@ -53,13 +60,15 @@ class TestSessionsHttp:
         assert r.status_code == 403
 
     def test_create_as_contributor(self):
+        # Attendees arrive as usernames (transport rule); the stored row stays
+        # email-keyed (decoded server-side).
         r = self.client.post(
             "/api/v1/game-night",
             json={
                 "session_date": "2026-12-09T18:00:00",
                 "location": "Community Hall",
                 "games_played": [Ids.GAME_CAT],
-                "attendees": [Emails.CONTRIBUTOR, Emails.VIEWER],
+                "attendees": ["Contrib User", "View User"],
             },
             headers=self.harness.headers_for(Emails.CONTRIBUTOR),
         )
@@ -67,19 +76,41 @@ class TestSessionsHttp:
         session_id = r.json()["session_id"]
         row = next(s for s in self.fake.rows("game_night_sessions") if s["external_id"] == session_id)
         assert row["logged_by"] == Emails.CONTRIBUTOR
+        assert row["attendees"] == [Emails.CONTRIBUTOR, Emails.VIEWER]
         assert row["game_group_external_id"] == Ids.DEFAULT_GROUP
+
+    def test_create_accepts_legacy_email_attendees(self):
+        # Emails still decode for legacy clients (the frontend sends
+        # usernames); membership is checked on the canonical email.
+        r = self.client.post(
+            "/api/v1/game-night",
+            json={
+                "session_date": "2026-12-09T18:00:00",
+                "attendees": [Emails.VIEWER],
+            },
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
+        )
+        assert r.status_code == 201
+        row = next(
+            s
+            for s in self.fake.rows("game_night_sessions")
+            if s["external_id"] == r.json()["session_id"]
+        )
+        assert row["attendees"] == [Emails.VIEWER]
 
     def test_create_rejects_non_member_attendees(self):
         r = self.client.post(
             "/api/v1/game-night",
             json={
                 "session_date": "2026-12-09T18:00:00",
-                "attendees": [Emails.OUTSIDER],
+                "attendees": ["Outsider"],
             },
             headers=self.harness.headers_for(Emails.CONTRIBUTOR),
         )
         assert r.status_code == 400
         assert "not members of this game group" in r.json()["detail"]
+        # The 400 detail echoes the submitted username, never an email.
+        assert "@" not in r.json()["detail"]
 
     def test_create_requires_contributor_in_that_group(self):
         r = self.client.post(
@@ -167,9 +198,14 @@ class TestNextPlayVotesHttp:
             headers=self.harness.headers_for(Emails.VIEWER),
         )
         assert r.status_code == 200
-        members = r.json()["members"]
+        body = r.json()
+        members = body["members"]
         assert len(members) == 5  # seeded Default membership
-        assert {"email": Emails.VIEWER, "username": "View User"} in members
+        # Username only (owner rule 2026-12-29): feeds the attendee picker and
+        # the owner dropdown; the response model no longer even carries email.
+        assert {"username": "View User"} in members
+        assert all(set(m) == {"username"} for m in members)
+        assert "@" not in json.dumps(body)
 
 
 class TestSessionDeleteHttp:
@@ -237,10 +273,15 @@ class TestDiscussionHttp:
             headers=self.harness.headers_for(Emails.VIEWER),
         )
         assert r.status_code == 200
-        comments = r.json()["comments"]
+        body = r.json()
+        comments = body["comments"]
         assert len(comments) == 1
         assert comments[0]["comment_text"] == "Bring &lt;script&gt; snacks"
         assert comments[0]["display_name"] == "View User"
+        # author_email is the data-layer key; display_name is the transport
+        # form (owner rule 2026-12-29).
+        assert "author_email" not in comments[0]
+        assert "@" not in json.dumps(body)
 
     def test_post_comment(self):
         r = self.client.post(

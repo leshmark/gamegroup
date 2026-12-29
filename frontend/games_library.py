@@ -109,7 +109,7 @@ class GamesLibrary:
         form_html = """
         <div class="csv-upload-form">
             <h3>Import Games from CSV</h3>
-            <p>Upload a CSV file to bulk import games. Required columns: title, owner (username or email of a group member), min_players, max_players</p>
+            <p>Upload a CSV file to bulk import games. Required columns: title, owner (username of a group member), min_players, max_players</p>
             <form id="csv-upload-form">
                 <div class="form-group">
                     <label for="csv-file">Select CSV File:</label>
@@ -213,12 +213,15 @@ class GamesLibrary:
     def _load_owner_options(self, select_id):
         """Fill the owner dropdown with the selected group's members.
 
-        The posted value is the member's *email*: ``games_users.user_email`` is
-        a soft link to ``users.email``, and the old free-text owner box let
-        display names ("Carla", "lesh") land there, which silently broke the
-        owner-membership filter on group library views.  The backend now also
-        resolves/rejects on write, but the dropdown stops the bad input at the
-        source.
+        The posted value is the member's *username* (owner rule 2026-12-29:
+        non-auth/non-admin routes speak usernames in both directions).  The
+        backend resolves it to the canonical ``users.email`` before the
+        ``games_users`` junction write — the soft link stays email-keyed —
+        and rejects unknown names before touching the games table.  The old
+        free-text owner box let display names ("Carla", "lesh") land in the
+        junction and silently broke the owner-membership filter; the dropdown
+        still stops bad input at the source.  /group-members no longer even
+        returns emails, so there is nothing to leak from here.
         """
 
         def on_complete(req):
@@ -232,12 +235,11 @@ class GamesLibrary:
             options = ["<option value=''>Select owner…</option>"]
             for m in sorted(
                 members,
-                key=lambda m: (m.get("username") or m.get("email") or "").lower(),
+                key=lambda m: (m.get("username") or "").lower(),
             ):
-                email = m.get("email") or ""
-                label = (m.get("username") or "").strip() or email
+                username = (m.get("username") or "").strip()
                 options.append(
-                    "<option value='{}'>{}</option>".format(email, label)
+                    "<option value='{}'>{}</option>".format(username, username)
                 )
             select[0].innerHTML = "".join(options)
 

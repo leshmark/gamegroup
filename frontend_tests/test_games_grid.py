@@ -289,21 +289,23 @@ class TestGamesGrid:
         assert btn.disabled is True
         req = self.h.request(0)
         assert req.method == "POST" and req.url.endswith("/api/v1/game")
+        # Username-keyed round trip (owner rule 2026-12-29): the grid toggles
+        # the current user's username in the username-keyed favorited_by list.
         assert self.h.request_body_json(0) == {
             "game_id": "g-1",
-            "favorited_by": ["tester@example.com"],
+            "favorited_by": ["Test User"],
         }
         self.h.respond(200)
         assert btn.textContent == "Favorite ❤️"
-        assert json.loads(btn.getAttribute("data-favorited-by")) == ["tester@example.com"]
+        assert json.loads(btn.getAttribute("data-favorited-by")) == ["Test User"]
         # Second click unfavorites.
         self.h.click("#fav-btn")
         assert self.h.request_body_json(1)["favorited_by"] == []
         self.h.respond(200)
         assert btn.textContent == "Favorite 🤍"
 
-    def test_favorite_without_email_notifies(self):
-        self.grid.current_user = FakeUser(info={"username": "u", "authorizations": ["is_contributor"]})
+    def test_favorite_without_username_notifies(self):
+        self.grid.current_user = FakeUser(info={"email": "no-user@example.com", "authorizations": ["is_contributor"]})
         self.make_fav_button([])
         btn = self.h.get("#fav-btn")
         btn.bind("click", self.grid.toggle_favorite)
@@ -331,4 +333,4 @@ class TestGamesGrid:
         )
         btn = self.h.get("#fav-btn")
         self.grid.toggle_favorite(FakeEvent(target=btn))
-        assert self.h.request_body_json(0)["favorited_by"] == ["tester@example.com"]
+        assert self.h.request_body_json(0)["favorited_by"] == ["Test User"]

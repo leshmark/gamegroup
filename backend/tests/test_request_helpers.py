@@ -1,4 +1,5 @@
-"""Unit tests for RequestHelpers (Decimal coercion, base-URL extraction)."""
+"""Unit tests for RequestHelpers (Decimal coercion, email-field stripping,
+base-URL extraction)."""
 
 from decimal import Decimal
 
@@ -27,6 +28,40 @@ class TestRowsDecimalsToFloat:
     def test_non_decimal_rows_pass_through(self):
         rows = [{"title": "X", "tags": ["a"], "image": None}]
         assert self.helpers.rows_decimals_to_float(rows) == rows
+
+
+class TestStripEmailFields:
+    def setup_method(self):
+        self.helpers = RequestHelpers()
+
+    def test_default_field_set_is_stripped(self):
+        rows = [
+            {
+                "external_id": "g-1",
+                "owner": "Owner User",
+                "owner_email": "o@example.com",
+                "contributor_email": "c@example.com",
+            }
+        ]
+        out = self.helpers.strip_email_fields(rows)
+        assert out == [{"external_id": "g-1", "owner": "Owner User"}]
+
+    def test_explicit_fields(self):
+        rows = [{"attendees": ["a@example.com"], "logged_by": "b@example.com", "location": "Hall"}]
+        out = self.helpers.strip_email_fields(rows, fields=("attendees", "logged_by"))
+        assert out == [{"location": "Hall"}]
+
+    def test_returns_copy_and_leaves_original(self):
+        # The route still needs the emails for its own server-side joins, so
+        # stripping must not mutate the rows it read.
+        rows = [{"owner_email": "o@example.com"}]
+        out = self.helpers.strip_email_fields(rows)
+        assert rows[0]["owner_email"] == "o@example.com"
+        assert "owner_email" not in out[0]
+
+    def test_absent_fields_are_noops(self):
+        rows = [{"title": "Cat Cafe"}]
+        assert self.helpers.strip_email_fields(rows) == [{"title": "Cat Cafe"}]
 
 
 class TestExtractBaseUrl:

@@ -6,6 +6,8 @@ Every test drives the real ``main.app`` through a ``TestClient`` against the
 claim shape login bakes.
 """
 
+import json
+
 import pytest
 
 from harness import Emails, Harness, Ids
@@ -61,6 +63,23 @@ class TestGamesListHttp:
         ratings = {g["external_id"]: g["bgg_rating"] for g in body["games"]}
         assert ratings[Ids.GAME_CAT] == 5.4
         assert isinstance(ratings[Ids.GAME_CAT], float)
+
+    def test_no_emails_on_the_wire(self):
+        # Security surface rule (owner rule 2026-12-29): non-auth/non-admin
+        # routes serialize usernames only.  The seeded fake view carries the
+        # email-bearing join keys (owner_email/contributor_email) exactly like
+        # the real one; the route must strip them.
+        r = self.client.get(
+            f"/api/v1/game?game_group_id={Ids.DEFAULT_GROUP}",
+            headers=self.harness.headers_for(Emails.VIEWER),
+        )
+        assert r.status_code == 200
+        games = r.json()["games"]
+        for game in games:
+            assert "owner_email" not in game
+            assert "contributor_email" not in game
+            assert game["owner"] == "Owner User"
+        assert "@" not in json.dumps(r.json())
 
     def test_wire_html_escapes_strings(self):
         r = self.client.get(
@@ -379,8 +398,10 @@ class TestCsvDownloadHttp:
         self.harness = Harness()
         self.client = self.harness.client
         self.fake = self.harness.fake
-        # The fake view row holds exactly what was seeded; give one game the
-        # email-bearing favorited_by array the real view produces.
+        # The view now returns username-keyed favorited_by arrays; overwrite one
+        # game with email entries to also exercise the CSV service's
+        # email->username fallback (legacy rows whose junction value predates
+        # canonicalization, or unmapped accounts).
         for row in self.fake.rows("games_with_users"):
             if row["external_id"] == Ids.GAME_CAT:
                 row["favorited_by"] = [Emails.CONTRIBUTOR, Emails.VIEWER]
@@ -392,9 +413,10 @@ class TestCsvDownloadHttp:
         )
         assert r.status_code == 200
         assert "text/csv" in r.headers["content-type"]
-        # The whole export is email-free: the owner column comes from the
-        # games_with_users view (username) and favorited_by join-key emails
-        # are mapped to usernames in CSVService/generate_csv_download.
+        # The whole export is email-free: owner/favorited_by come username-
+        # keyed from the games_with_users view, and any residual join-key
+        # emails are mapped to usernames in CSVService/generate_csv_download
+        # (the seeded email entries above drive that fallback here).
         assert "@" not in r.text
         assert "Owner User" in r.text
         assert "Contrib User" in r.text and "View User" in r.text
