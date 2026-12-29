@@ -433,7 +433,20 @@ class GameRouter:
                 )
             )
 
-            csv_content = self.csv_service.generate_csv_download(games)
+            # Display rule (owner rule 2026-12-29): emails never appear in
+            # user-facing output outside admin screens — map the favorited_by
+            # join-key emails to usernames for the export (users is a small
+            # table; a full read is cheaper than threading per-game emails).
+            email_to_username = {
+                u["email"].lower(): u["username"]
+                for u in self.db_service.read_table(
+                    table_name="users", columns=["email", "username"]
+                )
+                if u.get("email") and u.get("username")
+            }
+            csv_content = self.csv_service.generate_csv_download(
+                games, email_to_username=email_to_username
+            )
 
             return StreamingResponse(
                 io.StringIO(csv_content),

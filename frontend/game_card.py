@@ -132,6 +132,9 @@ class GameCard:
             </button>
             '''
 
+        # NOTE: the ``owner`` field is a display name — the backend's
+        # games_with_users view resolves the games_users owner row to
+        # users.username (emails are never rendered outside admin screens).
         # Build the complete card HTML with flip structure
         card_html = f"""
         <div class="game-card-container">

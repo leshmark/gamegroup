@@ -127,12 +127,22 @@ class CSVService:
             "errors": errors if errors else None,
         }
 
-    def generate_csv_download(self, games: List[Dict]) -> str:
+    def generate_csv_download(
+        self, games: List[Dict], email_to_username: Dict[str, str] | None = None
+    ) -> str:
         """
         Generate CSV content from a list of games.
 
         Args:
             games: List of game dictionaries from the database
+            email_to_username: Optional lowercased-email -> username map (from
+                ``users``).  Display rule (owner rule 2026-12-29): emails are
+                never shown outside admin screens, so it converts the
+                ``favorited_by`` join-key emails to usernames; unmapped emails
+                (deleted accounts) fall back to the raw value.  The ``owner``
+                column already holds usernames (resolved by the
+                games_with_users view); imports resolve usernames-or-emails on
+                write, so round-tripping stays intact.
 
         Returns:
             CSV content as a string
@@ -168,7 +178,10 @@ class CSVService:
             if game_copy.get("tags") and isinstance(game_copy["tags"], list):
                 game_copy["tags"] = ",".join(game_copy["tags"])
             if game_copy.get("favorited_by") and isinstance(game_copy["favorited_by"], list):
-                game_copy["favorited_by"] = ",".join(game_copy["favorited_by"])
+                emails = game_copy["favorited_by"]
+                if email_to_username:
+                    emails = [email_to_username.get((e or "").lower(), e) for e in emails]
+                game_copy["favorited_by"] = ",".join(emails)
             
             writer.writerow(game_copy)
 

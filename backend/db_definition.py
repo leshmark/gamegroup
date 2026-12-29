@@ -693,14 +693,30 @@ class DatabaseDefinition:
         adds ``owner_email`` (the owner resolved to a real email address) while
         the junction table stays the single source of truth.  Reads go through
         the view; writes still target ``games`` + ``games_users`` directly.
+
+        Display rule (owner rule 2026-12-29): emails are never shown outside
+        the admin screens, so ``owner`` is the **username** resolved through
+        ``users`` — never the junction email.  All joins/filters that need the
+        email key go through ``owner_email`` instead, which stays canonical
+        ``users.email`` (``favorited_by`` / ``contributors`` also still hold
+        emails: they are join keys used by client-side toggle logic, not
+        display fields).
         """
         create_view_query = """
         CREATE OR REPLACE VIEW games_with_users AS
         SELECT
             g.*,
             (
-                SELECT gu.user_email
+                -- Display name only: resolve the junction owner to the users
+                -- row's username (owner rule 2026-12-29).  Falls back to the
+                -- raw junction value only when no users row matches at all —
+                -- the unresolved non-member owners migrate_games_users_emails
+                -- logs for manual repair.
+                SELECT COALESCE(u.username, gu.user_email)
                 FROM games_users gu
+                LEFT JOIN users u
+                    ON u.email = gu.user_email
+                    OR lower(u.username) = lower(gu.user_email)
                 WHERE gu.game_external_id = g.external_id
                   AND gu.role = 'owner'
                 ORDER BY gu.created_at, gu.user_email

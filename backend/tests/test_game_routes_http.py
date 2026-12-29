@@ -369,3 +369,32 @@ class TestGameDeleteHttp:
         )
         assert r.status_code == 404
         assert "Game not found with ID" in r.json()["detail"]
+
+
+class TestCsvDownloadHttp:
+    """Display rule (owner rule 2026-12-29): the CSV download is user-facing
+    output outside the admin screens, so it must carry usernames only."""
+
+    def setup_method(self):
+        self.harness = Harness()
+        self.client = self.harness.client
+        self.fake = self.harness.fake
+        # The fake view row holds exactly what was seeded; give one game the
+        # email-bearing favorited_by array the real view produces.
+        for row in self.fake.rows("games_with_users"):
+            if row["external_id"] == Ids.GAME_CAT:
+                row["favorited_by"] = [Emails.CONTRIBUTOR, Emails.VIEWER]
+
+    def test_csv_export_carries_usernames_not_emails(self):
+        r = self.client.get(
+            f"/api/v1/game/download-csv?game_group_id={Ids.DEFAULT_GROUP}",
+            headers=self.harness.headers_for(Emails.CONTRIBUTOR),
+        )
+        assert r.status_code == 200
+        assert "text/csv" in r.headers["content-type"]
+        # The whole export is email-free: the owner column comes from the
+        # games_with_users view (username) and favorited_by join-key emails
+        # are mapped to usernames in CSVService/generate_csv_download.
+        assert "@" not in r.text
+        assert "Owner User" in r.text
+        assert "Contrib User" in r.text and "View User" in r.text
