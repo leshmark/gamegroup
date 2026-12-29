@@ -23,6 +23,7 @@ from .models import (
 from database_service import DatabaseService
 from auth_dependencies import AuthDependencies
 from group_id_validator import GroupIdValidator
+from ..game.game_service import GameDataService
 from ..request_helpers import RequestHelpers
 from ..vote_window import VoteWindow, VOTE_WINDOW_DAYS
 
@@ -35,6 +36,10 @@ class GameNightRouter:
         self.auth_dependencies = AuthDependencies()
         self.group_id_validator = GroupIdValidator(self.db_service)
         self.request_helpers = RequestHelpers()
+        # Reused for username -> canonical users.email decoding on attendee
+        # input (owner rule 2026-12-29: usernames are the transport format,
+        # the data layer stays email-keyed).
+        self.game_service = GameDataService(self.db_service)
         # Shared with VoteService: the Requested-games table, voters list and
         # vote counts must agree with the per-game vote status/toggle on which
         # votes are active (bug report 2026-12-22).
@@ -172,18 +177,25 @@ class GameNightRouter:
 
         return router
 
+    def _member_emails(self, game_group_id: str) -> list:
+        """Emails of a group's members from the game_group_users junction.
+        Server-side join key only — never serialized to a client (owner rule
+        2026-12-29); the client-facing form is :meth:`_get_group_members`."""
+        memberships = self.db_service.read_table(
+            table_name="game_group_users",
+            filter_criteria=[
+                {"col": "game_group_external_id", "op": "=", "val": game_group_id}
+            ],
+            columns=["user_email"],
+        )
+        return [m["user_email"] for m in memberships]
+
     def _get_group_members(self, game_group_id: str):
-        """Return the members of a game group (email + username), read from the
-        game_group_users junction joined against users."""
+        """Return the members of a game group as **usernames only** (feeds the
+        session form's attendee picker and the library owner dropdown).  The
+        emails live in the join step and stay there."""
         try:
-            memberships = self.db_service.read_table(
-                table_name="game_group_users",
-                filter_criteria=[
-                    {"col": "game_group_external_id", "op": "=", "val": game_group_id}
-                ],
-                columns=["user_email", "authorizations"],
-            )
-            emails = [m["user_email"] for m in memberships]
+            emails = self._member_emails(game_group_id)
             username_map = {}
             if emails:
                 users = self.db_service.read_table(
@@ -192,13 +204,10 @@ class GameNightRouter:
                     columns=["email", "username"],
                 )
                 username_map = {u["email"]: u.get("username") or "" for u in users}
-            members = [
-                {
-                    "email": m["user_email"],
-                    "username": username_map.get(m["user_email"], ""),
-                }
-                for m in memberships
-            ]
+            # "Unknown member" keeps the picker label non-blank if a
+            # membership outlives its users row; the email never goes on the
+            # wire.
+            members = [{"username": username_map.get(e) or "Unknown member"} for e in emails]
             return {"members": members}
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to retrieve group members: {str(e)}")
@@ -226,8 +235,8 @@ class GameNightRouter:
 
             # Resolve attendee emails to usernames once for the whole page —
             # the session view shows names, never emails.  Attendees whose user
-            # record no longer exists are omitted from the display (the raw
-            # emails stay on the row).
+            # record no longer exists are omitted from the display, and the
+            # raw email columns are stripped from the response below.
             attendee_emails = {
                 email
                 for session in sessions
@@ -265,6 +274,13 @@ class GameNightRouter:
                 ]
                 enriched_sessions.append(enriched)
 
+            # Route boundary (owner rule 2026-12-29): attendee_names is the
+            # display form; the raw attendee email array and the logged_by
+            # email stay server-side only.
+            enriched_sessions = self.request_helpers.strip_email_fields(
+                enriched_sessions, fields=("attendees", "logged_by")
+            )
+
             return {
                 "sessions": enriched_sessions,
                 "total": total_count,
@@ -289,18 +305,29 @@ class GameNightRouter:
             data_fields["game_group_external_id"] = group_id
             data_fields["logged_by"] = current_user["email"]
 
-            # Attendees must be members of the session's game group — the form
-            # only offers members, and this keeps arbitrary emails out of the row.
+            # Attendees arrive as usernames (owner rule 2026-12-29 — the form
+            # only offers member usernames; emails are also accepted from
+            # legacy clients and decoded the same way).  Decode to canonical
+            # users.email before validating membership, and write the resolved
+            # emails so the row stays email-keyed like the rest of the data
+            # layer.  Error details echo the submitted *usernames*, not emails.
             if session.attendees:
-                member_emails = {
-                    m["email"] for m in self._get_group_members(group_id)["members"]
-                }
-                unknown = [e for e in session.attendees if e not in member_emails]
-                if unknown:
+                member_emails = set(self._member_emails(group_id))
+                resolved_attendees = []
+                invalid = []
+                for value, canonical in self.game_service.resolve_user_emails(
+                    session.attendees
+                ):
+                    if canonical is None or canonical not in member_emails:
+                        invalid.append(value)
+                    else:
+                        resolved_attendees.append(canonical)
+                if invalid:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Attendees are not members of this game group: {', '.join(unknown)}",
+                        detail=f"Attendees are not members of this game group: {', '.join(invalid)}",
                     )
+                data_fields["attendees"] = resolved_attendees
 
             successful_ids, errors = self.db_service.upsert_records(
                 "game_night_sessions",
@@ -358,17 +385,20 @@ class GameNightRouter:
         Uses the same activity window as the requested-games grid (votes since
         the last logged session, at most 14 days back) and the same group
         scoping, so the list matches the votes shown above it. Only the
-        username is exposed — never the vote value or which game was voted on.
+        username is exposed — never the vote value, which game was voted on,
+        or the voter's email (votes by accounts with no username row are
+        dropped rather than falling back to their email).
         """
         try:
             cutoff = self.vote_window.active_cutoff(game_group_id)
             where_group = "AND v.game_group_external_id = %s" if game_group_id is not None else ""
             query = f"""
-                SELECT DISTINCT COALESCE(NULLIF(u.username, ''), v.user_email) AS username
+                SELECT DISTINCT u.username
                 FROM game_votes v
-                LEFT JOIN users u ON u.email = v.user_email
+                JOIN users u ON u.email = v.user_email
                 WHERE v.created_at > %s {where_group}
-                ORDER BY username
+                  AND u.username IS NOT NULL AND u.username <> ''
+                ORDER BY u.username
             """
             params = [cutoff]
             if game_group_id is not None:
@@ -484,7 +514,11 @@ class GameNightRouter:
                 sort_by="created_at",
                 sort_order="ASC",
             )
-            return {"comments": comments}
+            # display_name is the transport form; the author_email data-layer
+            # key never goes on the wire (owner rule 2026-12-29).
+            return {"comments": self.request_helpers.strip_email_fields(
+                comments, fields=("author_email",)
+            )}
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to retrieve discussion comments: {str(e)}")
 

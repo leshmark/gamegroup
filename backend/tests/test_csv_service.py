@@ -139,3 +139,22 @@ class TestCsvDownload:
         ]
         assert '"party,tile"' in lines[1] or "party,tile" in lines[1]
         assert "5.4" in lines[1]
+
+    def test_favorited_by_emails_mapped_to_usernames(self):
+        # Display rule (owner rule 2026-12-29): emails never appear in
+        # user-facing output outside admin screens — the export maps the
+        # favorited_by join-key emails to usernames (case-insensitively),
+        # falling back to the raw value for unmapped (deleted) accounts.
+        games = [
+            {
+                "title": "Cat Cafe",
+                "owner": "Owner User",
+                "favorited_by": ["Ada@X.com", "ghost@x.com"],
+            }
+        ]
+        csv_text = self.service.generate_csv_download(
+            games,
+            email_to_username={"ada@x.com": "Ada", "ghost@x.com": "Ghost Person"},
+        )
+        assert "@" not in csv_text
+        assert "Ada" in csv_text and "Ghost Person" in csv_text

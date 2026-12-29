@@ -102,19 +102,26 @@ class TestGameCard:
         assert "Vote +/- 5" in html
 
     def test_favorite_button_carries_favorited_by_json(self):
+        # favorited_by is username-keyed now (the games_with_users view
+        # resolves the junction to usernames — owner rule 2026-12-29).
         html = self.render(
-            self.base_game(favorited_by=["ada@example.com"]),
+            self.base_game(favorited_by=["Ada"]),
             user=FakeUser(authorizations=["is_contributor"]),
         )
-        assert "\"ada@example.com\"" in html  # data-favorited-by payload
+        assert "\"Ada\"" in html  # data-favorited-by payload
 
-    def test_favorite_state_pin_repr_mismatch(self):
-        # PROBABLE BUG pin: the renderer compares repr(email) (a QUOTED string)
-        # against the favorited_by list, so a user who HAS favorited a game
-        # still renders the unfavourished 🤍 on a fresh card.
+    def test_favorite_state_matches_current_username(self):
+        # The renderer compares the current user's USERNAME (not repr(email))
+        # against the username-keyed favorited_by list — the old repr-vs-list
+        # comparison always missed and fresh cards showed 🤍 for everyone.
         html = self.render(
-            self.base_game(favorited_by=["tester@example.com"]),
-            user=FakeUser(authorizations=["is_contributor"]),  # email is tester@example.com
+            self.base_game(favorited_by=["Test User"]),
+            user=FakeUser(authorizations=["is_contributor"]),  # username is "Test User"
+        )
+        assert "Favorite ❤️" in html
+        html = self.render(
+            self.base_game(favorited_by=["Ada"]),
+            user=FakeUser(authorizations=["is_contributor"]),
         )
         assert "Favorite 🤍" in html
 

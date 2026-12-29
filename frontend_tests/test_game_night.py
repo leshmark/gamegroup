@@ -448,12 +448,13 @@ class TestLogFormFlow:
     def test_attendees_render_from_group_members(self):
         self.gn._render_log_form()
         self.gn._load_group_members()
-        self.h.respond(200, {"members": [{"email": "a@x.com", "username": "Ada"},
-                                         {"email": "b@x.com", "username": None}]})
+        # /group-members is username-only now (owner rule 2026-12-29); a
+        # membership whose users row is gone arrives as "Unknown member".
+        self.h.respond(200, {"members": [{"username": "Ada"},
+                                         {"username": "Unknown member"}]})
         checks = self.h.all(".session-attendee-check")
-        assert [c.attrs["data-email"] for c in checks] == ["a@x.com", "b@x.com"]
-        # username None falls back to the email in the label text.
-        assert "b@x.com" in self.h.text("#session-attendees")
+        assert [c.attrs["data-username"] for c in checks] == ["Ada", "Unknown member"]
+        assert "Unknown member" in self.h.text("#session-attendees")
 
 
 class TestSubmit:
@@ -467,13 +468,13 @@ class TestSubmit:
         self.gn = self.GameNight(current_user=FakeUser(authorizations=CONTRIBUTOR))
         self.gn._render_log_form()
         self.gn._load_group_members()
-        self.h.respond(200, {"members": [{"email": "a@x.com", "username": "Ada"}]})
+        self.h.respond(200, {"members": [{"username": "Ada"}]})
 
     def fill(self):
         self.h.set_value("#session-date", "2026-12-08T19:00")
         self.h.set_value("#session-location", "Mark's place")
         self.h.set_value("#session-notes", "great night")
-        self.h.get('.session-attendee-check[data-email="a@x.com"]').checked = True
+        self.h.get('.session-attendee-check[data-username="Ada"]').checked = True
         self.gn._set_selected_games([{"id": "g-1", "title": "Catan"}])
 
     def test_missing_date_shows_error_and_sends_nothing(self):
@@ -499,7 +500,7 @@ class TestSubmit:
             "location": "Mark's place",
             "games_played": ["g-1"],
             "notes": "great night",
-            "attendees": ["a@x.com"],
+            "attendees": ["Ada"],
             "game_group_id": "grp-9",
         }
         self.h.respond(201, index=before)

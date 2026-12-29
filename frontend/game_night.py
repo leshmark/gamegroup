@@ -489,12 +489,13 @@ class GameNight(VoteMixin):
             return
         html = ""
         for m in self._group_members:
-            email = m.get("email", "")
-            # Usernames only in the picker; the email rides along as data
-            username = m.get("username") or email
+            # Usernames end to end (owner rule 2026-12-29): /group-members
+            # returns no emails at all, and the session POST sends the
+            # username; the backend resolves it to the data-layer email.
+            username = m.get("username") or ""
             html += (
                 f'<label class="game-night-attendee-option">'
-                f'<input type="checkbox" class="session-attendee-check" data-email="{email}">'
+                f'<input type="checkbox" class="session-attendee-check" data-username="{username}">'
                 f"{username}</label>"
             )
         container[0].innerHTML = html
@@ -672,7 +673,7 @@ class GameNight(VoteMixin):
             "games_played": [g["id"] for g in self._get_selected_games()],
             "notes": notes_el[0].value if notes_el else "",
             "attendees": [
-                cb.attrs["data-email"]
+                cb.attrs["data-username"]
                 for cb in document.select(".session-attendee-check:checked")
             ],
         }

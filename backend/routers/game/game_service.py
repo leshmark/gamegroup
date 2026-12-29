@@ -60,16 +60,8 @@ class GameDataService:
             ],
         )
 
-    def _canonical_user_emails(self, identifiers: List[str]):
-        """Map each identifier to its canonical ``users.email``.
-
-        ``games_users.user_email`` is a *soft link* to ``users.email``, so every
-        junction write must go through this map: the free-text owner inputs
-        ("Carla", "lesh") that used to land in that column are what broke the
-        owner-membership filter (``owner_email IN member_emails`` never matched
-        a display name).  Accepts an email or a username, any case; returns
-        ``(resolved, unknown)`` preserving order.
-        """
+    def _users_by_key(self) -> dict:
+        """lowercased email/username -> canonical ``users.email``."""
         users = self.db_service.read_table("users", columns=["email", "username"])
         by_key = {}
         for u in users:
@@ -80,15 +72,41 @@ class GameDataService:
             username = (u.get("username") or "").strip()
             if username:
                 by_key.setdefault(username.lower(), email)
+        return by_key
 
-        resolved: List[str] = []
-        unknown: List[str] = []
-        seen = set()
-        for raw in identifiers:
+    def resolve_user_emails(self, identifiers: List[str]):
+        """``(submitted_value, canonical_email_or_None)`` pairs, in order.
+
+        Usernames are the transport format for every non-auth/non-admin route
+        (owner rule 2026-12-29), but the data layer soft-links on
+        ``users.email`` — callers decode submitted identifiers here and keep
+        the submitted value alongside so error messages can name the offender
+        without echoing anyone's email.  Accepts an email or a username, any
+        case; whitespace-only entries are dropped.
+        """
+        by_key = self._users_by_key()
+        pairs = []
+        for raw in identifiers or []:
             value = (raw or "").strip()
             if not value:
                 continue
-            canonical = by_key.get(value.lower())
+            pairs.append((value, by_key.get(value.lower())))
+        return pairs
+
+    def _canonical_user_emails(self, identifiers: List[str]):
+        """Map each identifier to its canonical ``users.email``.
+
+        ``games_users.user_email`` is a *soft link* to ``users.email``, so every
+        junction write must go through this map: the free-text owner inputs
+        ("Carla", "lesh") that used to land in that column are what broke the
+        owner-membership filter (``owner_email IN member_emails`` never matched
+        a display name).  Accepts an email or a username, any case; returns
+        ``(resolved, unknown)`` preserving order (dedup on the canonical side).
+        """
+        resolved: List[str] = []
+        unknown: List[str] = []
+        seen = set()
+        for value, canonical in self.resolve_user_emails(identifiers):
             if canonical is None:
                 unknown.append(value)
             elif canonical not in seen:

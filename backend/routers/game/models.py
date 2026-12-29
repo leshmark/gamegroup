@@ -7,7 +7,9 @@ from typing import Any, Dict, Optional, List
 class GameCreate(BaseModel):
     game_id: Optional[str] = None  # External GUID7 id, for updating an existing game
     title: Optional[str] = Field(None, min_length=1, max_length=255)
-    owner: Optional[str] = Field(None, min_length=1, max_length=255)
+    # Username is the transport format (owner rule 2026-12-29); emails are
+    # still accepted and decoded to canonical users.email on write.
+    owner: Optional[str] = Field(None, min_length=1, max_length=255, description="Username of the owner (email accepted for legacy clients)")
     min_players: Optional[int] = Field(None, ge=1)
     max_players: Optional[int] = Field(None, ge=1)
     description: Optional[str] = None
@@ -16,7 +18,10 @@ class GameCreate(BaseModel):
     image_url: Optional[str] = Field(None, max_length=25000)
     bgg_link: Optional[str] = Field(None, max_length=500)
     bgg_rating: Optional[float] = Field(None, ge=0, le=9.9)
-    favorited_by: Optional[List[str]] = None
+    favorited_by: Optional[List[str]] = Field(
+        None,
+        description="Full favorite set as usernames (matches the favorited_by array the games_with_users view returns); entries that match no user are dropped",
+    )
 
     @model_validator(mode="before")
     def check_validity(cls, values):
@@ -34,7 +39,7 @@ class GameCreate(BaseModel):
 
 class AddGameByBGGLink(BaseModel):
     bgg_url: str = Field(..., description="BoardGameGeek URL for the game")
-    owner: str = Field(..., min_length=1, max_length=255, description="Owner of the physical game")
+    owner: str = Field(..., min_length=1, max_length=255, description="Username of the owner (email accepted for legacy clients)")
     use_cached_info: bool = Field(
         False,
         description="Use cached BGG info from games_json when available before scraping BGG",
@@ -53,7 +58,9 @@ class VoteRequest(BaseModel):
 
 
 class GameListResponse(BaseModel):
-    games: List[Dict[str, Any]] = Field(description="Rows from the games_with_users view")
+    games: List[Dict[str, Any]] = Field(
+        description="Rows from the games_with_users view (username-keyed display columns; the email-bearing join keys 'owner_email'/'contributor_email' are stripped at the route boundary)"
+    )
     total: int
     limit: int
     offset: int

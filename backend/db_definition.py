@@ -693,32 +693,66 @@ class DatabaseDefinition:
         adds ``owner_email`` (the owner resolved to a real email address) while
         the junction table stays the single source of truth.  Reads go through
         the view; writes still target ``games`` + ``games_users`` directly.
+
+        Display/transport rule (owner rules 2026-12-29, extended same day):
+        emails never leave the data layer except through auth/admin routes,
+        so every serialized column is username-keyed: ``owner``,
+        ``favorited_by`` and ``contributors`` resolve to ``users.username``
+        (usernames are UNIQUE NOT NULL, so they are safe identity tokens for
+        the client's favorite-toggle round-trip).  The only email-bearing
+        columns are the server-side join keys ``owner_email`` and
+        ``contributor_email``, which the API strips from every response
+        (``GameRouter._get_games`` / the CSV export).
         """
         create_view_query = """
         CREATE OR REPLACE VIEW games_with_users AS
         SELECT
             g.*,
             (
-                SELECT gu.user_email
+                -- Display name only: resolve the junction owner to the users
+                -- row's username (owner rule 2026-12-29).  Falls back to the
+                -- raw junction value only when no users row matches at all —
+                -- the unresolved non-member owners migrate_games_users_emails
+                -- logs for manual repair.
+                SELECT COALESCE(u.username, gu.user_email)
                 FROM games_users gu
+                LEFT JOIN users u
+                    ON u.email = gu.user_email
+                    OR lower(u.username) = lower(gu.user_email)
                 WHERE gu.game_external_id = g.external_id
                   AND gu.role = 'owner'
                 ORDER BY gu.created_at, gu.user_email
                 LIMIT 1
             ) AS owner,
             (
-                SELECT array_agg(gu.user_email ORDER BY gu.created_at, gu.user_email)
+                -- Usernames, not emails (email-surface rule 2026-12-29): the
+                -- client round-trips this list for the favorite toggle and the
+                -- CSV export carries it; emails never leave the data layer.
+                -- Resolution matches the owner join below; unresolved rows
+                -- (deleted accounts) fall back to the raw junction value.
+                SELECT array_agg(
+                           COALESCE(u.username, gu.user_email)
+                           ORDER BY gu.created_at, gu.user_email
+                       )
                 FROM games_users gu
+                LEFT JOIN users u ON u.email = gu.user_email
                 WHERE gu.game_external_id = g.external_id
                   AND gu.role = 'favorite'
             ) AS favorited_by,
             (
-                SELECT array_agg(gu.user_email ORDER BY gu.created_at, gu.user_email)
+                -- Usernames, not emails — see favorited_by above.
+                SELECT array_agg(
+                           COALESCE(u.username, gu.user_email)
+                           ORDER BY gu.created_at, gu.user_email
+                       )
                 FROM games_users gu
+                LEFT JOIN users u ON u.email = gu.user_email
                 WHERE gu.game_external_id = g.external_id
                   AND gu.role = 'contributor'
             ) AS contributors,
             (
+                -- Server-side join key only (never serialized — see the
+                -- strip in GameRouter._get_games).
                 SELECT gu.user_email
                 FROM games_users gu
                 WHERE gu.game_external_id = g.external_id

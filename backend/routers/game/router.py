@@ -212,7 +212,16 @@ class GameRouter:
             )
             # Decimal -> float: pydantic's Any serializer would emit
             # bgg_rating as a JSON string (game_card formats it :.1f).
-            return {"games": self.request_helpers.rows_decimals_to_float(games), "total": total_count, "limit": limit, "offset": offset}
+            # Strip email-only join-key columns at the route boundary
+            # (owner rule 2026-12-29): owner_email drives the group-scope
+            # filter above and contributor_email is a data-layer key, but
+            # neither may reach the wire — not even when the client asks for
+            # them via columns= (the view's display columns are username-
+            # keyed: owner, favorited_by, contributors).
+            rows = self.request_helpers.strip_email_fields(
+                games, fields=("owner_email", "contributor_email")
+            )
+            return {"games": self.request_helpers.rows_decimals_to_float(rows), "total": total_count, "limit": limit, "offset": offset}
         except HTTPException:
             # don't rewrap intentional HTTP errors as 500
             raise
@@ -433,7 +442,20 @@ class GameRouter:
                 )
             )
 
-            csv_content = self.csv_service.generate_csv_download(games)
+            # Display rule (owner rule 2026-12-29): emails never appear in
+            # user-facing output outside admin screens — map the favorited_by
+            # join-key emails to usernames for the export (users is a small
+            # table; a full read is cheaper than threading per-game emails).
+            email_to_username = {
+                u["email"].lower(): u["username"]
+                for u in self.db_service.read_table(
+                    table_name="users", columns=["email", "username"]
+                )
+                if u.get("email") and u.get("username")
+            }
+            csv_content = self.csv_service.generate_csv_download(
+                games, email_to_username=email_to_username
+            )
 
             return StreamingResponse(
                 io.StringIO(csv_content),

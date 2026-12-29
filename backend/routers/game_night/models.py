@@ -1,6 +1,6 @@
 """Pydantic models for game night routes"""
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 from typing import Any, Dict, Optional, List
 from datetime import datetime
 
@@ -10,7 +10,10 @@ class GameNightSessionCreate(BaseModel):
     location: Optional[str] = Field(None, max_length=500, description="Location of the play session")
     games_played: List[str] = Field(default_factory=list, description="List of external (GUID7 UUID) game ids that were played")
     notes: Optional[str] = Field(None, description="Notes about the play session")
-    attendees: Optional[List[EmailStr]] = Field(None, description="Emails of group members who attended; each must be a member of the session's game group")
+    # Usernames are the transport format (owner rule 2026-12-29); each entry is
+    # resolved to its canonical users.email server-side before the row is
+    # written (emails still accepted for legacy clients/CSV-style input).
+    attendees: Optional[List[str]] = Field(None, description="Usernames of group members who attended; each must resolve to a member of the session's game group")
     game_group_id: Optional[str] = Field(None, description="External (GUID7 UUID) id of the game group this session belongs to; defaults to the Default group")
 
 
@@ -28,7 +31,7 @@ class GameNightCommentCreate(BaseModel):
 
 class GameNightSessionListResponse(BaseModel):
     sessions: List[Dict[str, Any]] = Field(
-        description="game_night_sessions rows plus 'games_played_details' (external_id/title/image_url) and 'attendee_names'"
+        description="game_night_sessions rows plus 'games_played_details' (external_id/title/image_url) and 'attendee_names'; email-bearing columns ('attendees', 'logged_by') are stripped at the route boundary"
     )
     total: int
     limit: int
@@ -57,12 +60,14 @@ class VoteCountsResponse(BaseModel):
 
 
 class VotersResponse(BaseModel):
-    voters: List[str] = Field(description="Usernames (falling back to email) of members with active votes")
+    voters: List[str] = Field(description="Usernames of members with active votes (user records without a username are omitted, never their email)")
     cutoff: str
 
 
 class GroupMemberItem(BaseModel):
-    email: str
+    # Username only (owner rule 2026-12-29): /group-members feeds the session
+    # form's attendee picker and the library owner dropdown — neither needs the
+    # email, so it is never serialized here.
     username: str
 
 
@@ -71,7 +76,9 @@ class GroupMembersResponse(BaseModel):
 
 
 class DiscussionCommentsResponse(BaseModel):
-    comments: List[Dict[str, Any]] = Field(description="game_night_comments rows")
+    comments: List[Dict[str, Any]] = Field(
+        description="game_night_comments rows (display_name is the author transport; 'author_email' is stripped at the route boundary)"
+    )
 
 
 class CommentCreateResponse(BaseModel):

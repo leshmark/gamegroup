@@ -375,14 +375,16 @@ class GamesGrid(VoteMixin):
         original_text = button.textContent
         button.textContent = "..."
 
-        # Get current user email
-        user_email = (
-            self.current_user.current_user_info.get("email")
+        # Get current user username (owner rule 2026-12-29: the favorite
+        # round-trip is username-keyed end to end — the view returns usernames
+        # and the backend resolves them back to the junction email).
+        user_username = (
+            self.current_user.current_user_info.get("username")
             if self.current_user and self.current_user.current_user_info
             else None
         )
 
-        if not user_email:
+        if not user_username:
             button.textContent = original_text
             button.disabled = False
             self.show_notification("Please log in to favorite games", "error")
@@ -396,11 +398,11 @@ class GamesGrid(VoteMixin):
             favorited_by = []
 
         # Toggle favorite
-        if user_email in favorited_by:
-            favorited_by.remove(user_email)
+        if user_username in favorited_by:
+            favorited_by.remove(user_username)
             new_is_favorited = False
         else:
-            favorited_by.append(user_email)
+            favorited_by.append(user_username)
             new_is_favorited = True
 
         # Update game via upsert
