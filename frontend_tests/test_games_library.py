@@ -200,37 +200,102 @@ class TestGamesLibrary:
     def test_bgg_add_validation(self):
         self.open_bgg_form()
         self.h.submit("#add-game-by-bgg-form")
-        assert self.h.text("#add-game-by-bgg-message") == "BGG URL and owner are required"
+        assert (
+            self.h.text("#add-game-by-bgg-message")
+            == "At least one BGG URL and an owner are required"
+        )
         assert self.h.requests == []
 
-    def test_bgg_add_success_hides_and_reloads_after_delay(self):
+    def test_bgg_add_rejects_non_bgg_lines(self):
         self.open_bgg_form()
-        self.h.set_value("#game-bgg-url", "https://boardgamegeek.com/boardgame/1")
+        self.h.set_value(
+            "#game-bgg-urls",
+            "https://boardgamegeek.com/boardgame/1\nhttps://example.com/nope",
+        )
         self.h.set_value("#game-bgg-owner", "Ada")
         self.h.submit("#add-game-by-bgg-form")
-        req = self.h.request(0)
-        assert req.url.endswith("/api/v1/game/action/add-game-by-bgg-link")
+        assert self.h.text("#add-game-by-bgg-message") == (
+            "Every line must be a BoardGameGeek URL:\nhttps://example.com/nope"
+        )
+        assert self.h.requests == []
+
+    def test_bgg_add_batch_posts_one_at_a_time(self):
+        self.open_bgg_form()
+        # blank lines ignored, exact repeats deduped
+        self.h.set_value(
+            "#game-bgg-urls",
+            "https://boardgamegeek.com/boardgame/1\n"
+            "\n"
+            "https://boardgamegeek.com/boardgameexpansion/2\n"
+            "https://boardgamegeek.com/boardgame/1",
+        )
+        self.h.set_value("#game-bgg-owner", "Ada")
+        self.h.submit("#add-game-by-bgg-form")
+
+        # Only the first URL is in flight; the chain posts each next line
+        # strictly after the previous response.
+        assert len(self.h.requests) == 1
+        assert self.h.request(0).url.endswith("/api/v1/game/action/add-game-by-bgg-link")
         assert self.h.request_body_json(0) == {
             "bgg_url": "https://boardgamegeek.com/boardgame/1",
             "owner": "Ada",
         }
-        assert self.h.get("#add-game-by-bgg-form .submit-btn").textContent == "Fetching game data..."
+        assert (
+            self.h.get("#add-game-by-bgg-form .submit-btn").textContent
+            == "Adding 1 of 2…"
+        )
         self.h.respond(200, {"title": "El Dorado"})
-        assert self.h.text("#add-game-by-bgg-message") == "'El Dorado' added successfully from BGG!"
-        self.h.fire_timeouts()
-        assert self.h.get("#add-game-by-bgg-form") is None
-        assert self.grid.reloads == [3]
+        assert self.h.request_body_json(1) == {
+            "bgg_url": "https://boardgamegeek.com/boardgameexpansion/2",
+            "owner": "Ada",
+        }
+        self.h.respond(200, {"title": "Catan Exp"})
 
-    def test_bgg_add_404_has_its_own_message(self):
+        message = self.h.text("#add-game-by-bgg-message")
+        assert message.startswith("Done: 2 added")
+        assert "✓ El Dorado added" in message
+        assert "✓ Catan Exp added" in message
+        assert self.h.get("#add-game-by-bgg-message").className == "message success"
+        # Grid reloads once for the whole batch, form stays open with results
+        assert self.grid.reloads == [3]
+        assert self.h.get("#add-game-by-bgg-form") is not None
+
+    def test_bgg_add_batch_reports_per_line_failures(self):
         self.open_bgg_form()
-        self.h.set_value("#game-bgg-url", "https://boardgamegeek.com/nope")
+        self.h.set_value(
+            "#game-bgg-urls",
+            "https://boardgamegeek.com/boardgame/1\n"
+            "https://boardgamegeek.com/boardgame/2",
+        )
         self.h.set_value("#game-bgg-owner", "Ada")
         self.h.submit("#add-game-by-bgg-form")
         self.h.respond(404)
-        assert self.h.text("#add-game-by-bgg-message") == (
-            "Could not extract game data from the provided BGG URL. "
-            "Please check the URL and try again."
+        self.h.respond(200, {"title": "B"})
+        message = self.h.text("#add-game-by-bgg-message")
+        assert message.startswith("Done: 1 added, 1 failed")
+        assert (
+            "✗ https://boardgamegeek.com/boardgame/1: could not extract game "
+            "data — check the URL" in message
         )
+        assert "✓ B added" in message
+        assert self.h.get("#add-game-by-bgg-message").className == "message error"
+        assert self.grid.reloads == [3]
+
+    def test_bgg_add_cancel_mid_batch_stops_the_chain(self):
+        self.open_bgg_form()
+        self.h.set_value(
+            "#game-bgg-urls",
+            "https://boardgamegeek.com/boardgame/1\n"
+            "https://boardgamegeek.com/boardgame/2",
+        )
+        self.h.set_value("#game-bgg-owner", "Ada")
+        self.h.submit("#add-game-by-bgg-form")
+        # Cancel while line 1 is in flight: the complete callback must not
+        # fire line 2, and the batch finish (grid reload) never runs.
+        self.h.click("#cancel-add-game-by-bgg")
+        self.h.respond(200, {"title": "A"})
+        assert len(self.h.requests) == 1
+        assert self.grid.reloads == []
 
     # -- CSV upload ---------------------------------------------------------------------
 

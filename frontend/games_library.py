@@ -159,12 +159,12 @@ class GamesLibrary:
 
         form_html = """
         <div class="add-game-by-bgg-form">
-            <h3>Add Game from BoardGameGeek</h3>
-            <p>Add a game by providing its BoardGameGeek URL. Game details will be automatically fetched.</p>
+            <h3>Add Games from BoardGameGeek</h3>
+            <p>Add one or more games by providing their BoardGameGeek URLs — one URL per line. Game details are fetched automatically for each URL, one at a time.</p>
             <form id="add-game-by-bgg-form">
                 <div class="form-group">
-                    <label for="game-bgg-url">BGG URL: *</label>
-                    <input type="url" id="game-bgg-url" name="bgg_url" required placeholder="https://boardgamegeek.com/boardgame/...">
+                    <label for="game-bgg-urls">BGG URLs (one per line): *</label>
+                    <textarea id="game-bgg-urls" name="bgg_urls" rows="6" required placeholder="https://boardgamegeek.com/boardgame/...&#10;https://boardgamegeek.com/boardgameexpansion/..."></textarea>
                 </div>
                 <div class="form-group">
                     <label for="game-bgg-owner">Owner: *</label>
@@ -173,7 +173,7 @@ class GamesLibrary:
                     </select>
                 </div>
                 <div class="form-actions">
-                    <button type="submit" class="submit-btn">Add Game from BGG</button>
+                    <button type="submit" class="submit-btn">Add Games from BGG</button>
                     <button type="button" id="cancel-add-game-by-bgg" class="submit-btn" style="margin-left: 1rem;">Cancel</button>
                 </div>
             </form>
@@ -265,76 +265,116 @@ class GamesLibrary:
             add_bgg_btn.style.display = ""
 
     def handle_add_game_by_bgg(self, event):
-        """Handle add game by BGG link form submission"""
+        """Handle add game by BGG link form submission.
+
+        The URL box is a textarea: every non-empty line is one BGG URL and
+        the lines are added strictly one at a time — the backend scraper
+        path (FlareSolverr → curl_cffi → Wayback fallback) is single
+        threaded per worker, so parallel posts would only queue and invite
+        throttling. The message block shows progress plus a per-line
+        ✓/✗ result as the batch walks the list; the games grid reloads
+        once when the batch finishes. Cancel closes the form, which
+        aborts the chain between lines.
+        """
         event.preventDefault()
 
         # Get form inputs
-        bgg_url_input = document["game-bgg-url"]
+        bgg_urls_input = document["game-bgg-urls"]
         owner_input = document["game-bgg-owner"]
         message_div = document["add-game-by-bgg-message"]
         submit_btn = event.target.querySelector(".submit-btn")
 
-        # Get values
-        bgg_url = bgg_url_input.value.strip()
+        # Get values — dedupe exact repeats, keep entry order
         owner = owner_input.value.strip()
+        urls = []
+        for line in bgg_urls_input.value.splitlines():
+            line = line.strip()
+            if line and line not in urls:
+                urls.append(line)
 
         # Validate
-        if not bgg_url or not owner:
-            message_div.text = "BGG URL and owner are required"
+        if not urls or not owner:
+            message_div.text = "At least one BGG URL and an owner are required"
             message_div.className = "message error"
             return
 
-        # Disable submit button
-        submit_btn.disabled = True
-        submit_btn.textContent = "Fetching game data..."
+        invalid = [u for u in urls if "boardgamegeek.com/boardgame" not in u.lower()]
+        if invalid:
+            message_div.text = (
+                "Every line must be a BoardGameGeek URL:\n" + "\n".join(invalid)
+            )
+            message_div.className = "message error"
+            return
+
         message_div.text = ""
         message_div.className = ""
+        submit_btn.disabled = True
 
-        def on_complete(req):
+        total = len(urls)
+        results = []
+
+        def render(progress=None):
+            """Redraw the message block: completed lines plus progress header."""
+            if not document.get(selector="#add-game-by-bgg-form"):
+                return  # form closed while a request was in flight
+            lines = ([progress] if progress else []) + results
+            message_div.text = "\n".join(lines)
+
+        def finish():
             submit_btn.disabled = False
-            submit_btn.textContent = "Add Game from BGG"
+            submit_btn.textContent = "Add Games from BGG"
+            added = sum(1 for r in results if r.startswith("✓"))
+            failed = total - added
+            summary = f"Done: {added} added" + (f", {failed} failed" if failed else "")
+            render(summary)
+            message_div.className = "message success" if not failed else "message error"
+            if added:
+                self.games_grid.load_games(self.games_grid.current_page)
 
-            if req.status == 200:
-                response = json.loads(req.text)
-                game_title = response.get("title", "Game")
-                message_div.text = f"'{game_title}' added successfully from BGG!"
-                message_div.className = "message success"
+        def post_next(index):
+            if not document.get(selector="#add-game-by-bgg-form"):
+                return  # cancelled — stop before firing another request
+            if index >= total:
+                finish()
+                return
 
-                # Hide form after delay
-                def hide_form():
-                    self.hide_add_game_by_bgg_form()
-                    self.games_grid.load_games(self.games_grid.current_page)
+            url = urls[index]
+            render(f"Adding {index + 1} of {total}: {url}…")
+            submit_btn.textContent = f"Adding {index + 1} of {total}…"
 
-                timer.set_timeout(hide_form, 2000)
-            elif req.status == 403:
-                message_div.text = "Access denied. Contributor privileges required."
-                message_div.className = "message error"
-            elif req.status == 404:
-                message_div.text = "Could not extract game data from the provided BGG URL. Please check the URL and try again."
-                message_div.className = "message error"
-            else:
-                try:
-                    error_data = json.loads(req.text)
-                    message_div.text = f"Failed to add game: {error_data.get('detail', 'Unknown error')}"
-                except Exception:  # noqa: BLE001
-                    message_div.text = f"Failed to add game. Status: {req.status}"
-                message_div.className = "message error"
+            def on_complete(req):
+                if req.status == 200:
+                    response = json.loads(req.text)
+                    results.append(f"✓ {response.get('title', 'Game')} added")
+                elif req.status == 403:
+                    results.append(
+                        f"✗ {url}: access denied (contributor privileges required)"
+                    )
+                elif req.status == 404:
+                    results.append(
+                        f"✗ {url}: could not extract game data — check the URL"
+                    )
+                else:
+                    try:
+                        detail = json.loads(req.text).get("detail", "Unknown error")
+                    except Exception:  # noqa: BLE001
+                        detail = f"status {req.status}"
+                    results.append(f"✗ {url}: {detail}")
+                render()
+                post_next(index + 1)
 
-        # Prepare request data
-        game_data = {
-            "bgg_url": bgg_url,
-            "owner": owner,
-        }
+            req = ajax.Ajax()
+            req.bind("complete", on_complete)
+            req.open(
+                "POST", f"{BASE_URL}/api/v1/game/action/add-game-by-bgg-link", True
+            )
+            req.set_header("Content-Type", "application/json")
+            req.set_header(
+                "Authorization", f"Bearer {storage.get('auth_token','')}"
+            )
+            req.send(json.dumps({"bgg_url": url, "owner": owner}))
 
-        # Send request
-        req = ajax.Ajax()
-        req.bind("complete", on_complete)
-        req.open("POST", f"{BASE_URL}/api/v1/game/action/add-game-by-bgg-link", True)
-        req.set_header("Content-Type", "application/json")
-        req.set_header(
-            "Authorization", f"Bearer {storage.get('auth_token','')}"
-        )
-        req.send(json.dumps(game_data))
+        post_next(0)
 
     def handle_add_game(self, event):
         """Handle manual game addition form submission"""
