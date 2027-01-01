@@ -55,11 +55,13 @@ services:
       # PIN backup login: the "PIN Backup" tab disappears and the set-pin /
       # login-with-pin endpoints return 404.
       FEATURE_PIN_LOGIN: ${FEATURE_PIN_LOGIN:-true}
+      FEATURE_BGG_DIRECT_FETCH: ${FEATURE_BGG_DIRECT_FETCH:-false}
+      FEATURE_BGG_WAYBACK_FALLBACK: ${FEATURE_BGG_WAYBACK_FALLBACK:-false}
       # FlareSolverr proxy used by the BGG scraper to solve Cloudflare challenges
       FLARESOLVERR_ENABLED: ${FLARESOLVERR_ENABLED:-true}
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-http://flaresolverr:8191/v1}
-      FLARESOLVERR_TIMEOUT: ${FLARESOLVERR_TIMEOUT:-90}
-      FLARESOLVERR_MAX_TIMEOUT: ${FLARESOLVERR_MAX_TIMEOUT:-60000}
+      FLARESOLVERR_TIMEOUT: ${FLARESOLVERR_TIMEOUT:-150}
+      FLARESOLVERR_MAX_TIMEOUT: ${FLARESOLVERR_MAX_TIMEOUT:-120000}
     ports:
       - "${BACKEND_PORT:-8000}:${BACKEND_PORT:-8000}"
     depends_on:
@@ -94,8 +96,14 @@ services:
   # FlareSolverr solves Cloudflare anti-bot challenges for the BGG scraper.
   # Internal only: reachable from the backend at http://flaresolverr:8191/v1 on the
   # Compose network. No host port is published, so dev and prod stacks never conflict.
+  # Built locally (not the stock image): the stock FlareSolverr's SwiftShader
+  # WebGL is bot-classified by Cloudflare since 2026-12-13, so every BGG
+  # challenge times out (FlareSolverr/FlareSolverr#1835).  flaresolverr/
+  # Dockerfile rebuilds it with Mesa rendering, which solves the challenge.
   flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
+    build:
+      context: ./flaresolverr
+    image: gamegroup-flaresolverr:mesa
     restart: unless-stopped
     environment:
       LOG_LEVEL: ${FLARESOLVERR_LOG_LEVEL:-info}

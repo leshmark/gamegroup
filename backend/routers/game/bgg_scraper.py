@@ -1,4 +1,16 @@
-"""BoardGameGeek scraper for extracting game cover images."""
+"""BoardGameGeek scraper for extracting game information.
+
+Fetch policy (owner directive 2026-12-31): BGG pages are fetched through the
+FlareSolverr container — that is the supported path.  The legacy direct
+curl_cffi request and the Wayback Machine rescue are kept in the code but are
+OFF by default, each behind its own feature flag (``FEATURE_BGG_DIRECT_FETCH``
+/ ``FEATURE_BGG_WAYBACK_FALLBACK``); they exist only as emergency escape
+hatches.  The Wayback rescue also retains its pre-existing limitations
+(exact-URL CDX lookup, so it finds no capture for slugless game URLs, and it
+raises when the CDX result is empty).  If BGG blocking returns, fix or
+replace the solver image (see ``flaresolverr/Dockerfile`` and
+FlareSolverr/FlareSolverr#1835) — never the BGG XML API.
+"""
 
 import os
 import time
@@ -10,6 +22,8 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 import logging
+
+from feature_flags import FeatureFlags
 
 
 class BGGScraper:
@@ -25,23 +39,24 @@ class BGGScraper:
         """
         Read FlareSolverr proxy settings from the environment.
 
-        FlareSolverr is an optional enhancement: when it is enabled and reachable,
-        BGG pages are fetched through its headless browser so Cloudflare challenges
-        get solved for us. When it is disabled or fails, the scraper falls back to
-        fetching directly with curl_cffi.
+        FlareSolverr is the supported fetch path: BGG pages are fetched
+        through its browser so Cloudflare challenges get solved for us.  When
+        it is disabled or fails, what happens next is governed by the
+        fallback feature flags (both OFF by default, owner directive
+        2026-12-31).
         """
         self._flaresolverr_enabled = os.getenv("FLARESOLVERR_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
         self._flaresolverr_url = os.getenv("FLARESOLVERR_URL", "http://flaresolverr:8191/v1").strip()
         try:
             # Wall-clock timeout for the HTTP call to the FlareSolverr container
-            self._flaresolverr_timeout = float(os.getenv("FLARESOLVERR_TIMEOUT", "90"))
+            self._flaresolverr_timeout = float(os.getenv("FLARESOLVERR_TIMEOUT", "150"))
         except ValueError:
-            self._flaresolverr_timeout = 90.0
+            self._flaresolverr_timeout = 150.0
         try:
             # maxTimeout handed to FlareSolverr itself, in milliseconds
-            self._flaresolverr_max_timeout = int(os.getenv("FLARESOLVERR_MAX_TIMEOUT", "60000"))
+            self._flaresolverr_max_timeout = int(os.getenv("FLARESOLVERR_MAX_TIMEOUT", "120000"))
         except ValueError:
-            self._flaresolverr_max_timeout = 60000
+            self._flaresolverr_max_timeout = 120000
 
         if self._flaresolverr_enabled and not self._flaresolverr_url:
             self._flaresolverr_enabled = False
@@ -174,8 +189,11 @@ class BGGScraper:
 
     def _fetch_web_page(self, url: str) -> str:
         """
-        Fetch the HTML content from a URL, preferring the FlareSolverr proxy for
-        BoardGameGeek pages and falling back to a direct request.
+        Fetch the HTML content from a URL, via the FlareSolverr browser for
+        BoardGameGeek pages.  The direct-request fallback (curl_cffi) runs only
+        when FEATURE_BGG_DIRECT_FETCH is on — it is off by default (owner
+        directive 2026-12-31), and FlareSolverr failure then surfaces as an
+        error rather than an unassisted fetch.
 
         Args:
             url: The URL to fetch
@@ -190,7 +208,12 @@ class BGGScraper:
             solved = self._fetch_via_flaresolverr(url)
             if solved is not None:
                 return solved
-            self.logger.info(f"Falling back to direct fetch for {url}")
+            if not FeatureFlags.bgg_direct_fetch_enabled():
+                raise requests.RequestsError(
+                    f"FlareSolverr could not fetch {url}; direct fetch is disabled "
+                    "(FEATURE_BGG_DIRECT_FETCH=false)"
+                )
+            self.logger.info(f"Falling back to direct fetch for {url} (FEATURE_BGG_DIRECT_FETCH is on)")
 
         self.logger.debug(f"Fetching page content from {url}")
         max_retries = 3
@@ -236,7 +259,7 @@ class BGGScraper:
                 # Extract the JSON part: everything between '= ' and the final ';'
                 # Pattern: GEEK.geekitemPreload = {json data};
                 match = re.search(r'GEEK\.geekitemPreload\s*=\s*({.+});', line, re.IGNORECASE)
-                
+
                 if match:
                     json_str = match.group(1)
                     try:
@@ -251,21 +274,39 @@ class BGGScraper:
         return None
 
     def get_game_data(self, url: str) -> Optional[Dict[str, Any]]:
+        """Fetch a BGG page and extract its GEEK.geekitemPreload data.
+
+        The Wayback Machine rescue runs only when FEATURE_BGG_WAYBACK_FALLBACK
+        is on — it is off by default (owner directive 2026-12-31), and a
+        failed fetch then returns None (the route answers 404).
+        """
         try:
             html_content = self._fetch_web_page(url)
             game_data = self._parse_game_data(html_content)
             if game_data:
                 return game_data
-            else:
-                self.logger.warning(f"No game data found in HTML content for URL: {url}. Falling back to webarchive.")
-                return self._get_game_data_webarchive(url)
+            self.logger.warning(f"No game data found in HTML content for URL: {url}")
         except requests.RequestsError as e:
-            self.logger.error(f"Failed to fetch BGG page {url}: {str(e)}. Falling back to webarchive.")
+            self.logger.error(f"Failed to fetch BGG page {url}: {str(e)}")
+
+        if not FeatureFlags.bgg_wayback_fallback_enabled():
+            self.logger.warning(
+                f"Not attempting the Wayback rescue for {url}; "
+                "FEATURE_BGG_WAYBACK_FALLBACK is off (default)"
+            )
+            return None
+        self.logger.info(f"Falling back to webarchive for {url} (FEATURE_BGG_WAYBACK_FALLBACK is on)")
         return self._get_game_data_webarchive(url)
 
     def _get_game_data_webarchive(self, url: str) -> Optional[Dict[str, Any]]:
         """
         Fetch a BoardGameGeek page and extract the game data from GEEK.geekitemPreload.
+
+        NOTE (owner directive 2026-12-31): this rescue is off by default behind
+        FEATURE_BGG_WAYBACK_FALLBACK and is kept only as an escape hatch; its
+        known pre-existing limitations (exact-URL CDX lookup misses slugged
+        canonical captures; empty CDX results raise) are deliberately left as
+        they were.
 
         Args:
             url: The BoardGameGeek game URL
@@ -301,20 +342,17 @@ class BGGScraper:
 
         Args:
             description: Raw description text with HTML
-
-        Returns:
-            Cleaned description text
         """
         if not description:
             return ""
-        
+
         # Strip HTML tags
         description = re.sub(r'<[^>]+>', '', description)
         # Replace common HTML entities
         description = re.sub(r'&mdash;', '—', description)
         description = re.sub(r'&nbsp;', ' ', description)
         description = re.sub(r'&[a-z]+;', '', description)  # Remove other HTML entities
-        
+
         return description
 
     def _extract_rating(self, stats: Dict[str, Any]) -> Optional[float]:
@@ -329,7 +367,7 @@ class BGGScraper:
         """
         if not stats or 'average' not in stats:
             return None
-        
+
         try:
             return float(stats['average'])
         except (ValueError, TypeError):
@@ -343,18 +381,15 @@ class BGGScraper:
         Args:
             item: The item dictionary from game data
 
-        Returns:
-            Dictionary with extracted basic fields
-
         Raises:
             ValueError: If required fields are missing
         """
         bgg_id = item.get('objectid') or item.get('id')
         title = item.get('name')
-        
+
         if not bgg_id or not title:
             raise ValueError("Missing required fields (objectid or name) in BGG data")
-        
+
         min_players = int(item.get('minplayers', 1))
         max_players = int(item.get('maxplayers', 1))
         image_url = item.get('images', {}).get('thumb', '')
@@ -362,7 +397,7 @@ class BGGScraper:
         # Convert urls like https://web.archive.org/web/20251219045944/https://cf.geekdo-images.com/2BZROogBECvPPF2780wlvg__small/img/sdoR62wTU6mKAKrZY96_zhPWy3c=/fit-in/200x150/filters:strip_icc()/pic5521191.jpg
         # to https://cf.geekdo-images.com/2BZROogBECvPPF2780wlvg__small/img/sdoR62wTU6mKAKrZY96_zhPWy3c=/fit-in/200x150/filters:strip_icc()/pic5521191.jpg
         if image_url.startswith("https://web.archive.org/web/"):
-            image_url = re.sub(r'^https://web\.archive\.org/web/\d+/', '', image_url) 
+            image_url = re.sub(r'^https://web\.archive\.org/web/\d+/', '', image_url)
 
         return {
             'bgg_id': int(bgg_id),
@@ -387,24 +422,24 @@ class BGGScraper:
             ValueError: If required data is missing or invalid
         """
         self.logger.info("Extracting game info from BGG data")
-        
+
         # Validate structure
         item = game_data.get('item', {})
         if not item:
             raise ValueError("Invalid game data structure received from BGG")
-        
+
         # Extract basic fields
         basic_info = self._extract_basic_fields(item)
-        
+
         # Extract and clean description
         raw_description = item.get('description', '')
         description = self._clean_description(raw_description)
         short_description = item.get('short_description', description[:2000])  # Truncate if too long
-        
+
         # Extract rating
         stats = item.get('stats', {})
         bgg_rating = self._extract_rating(stats)
-        
+
         # Build complete game info
         game_info = {
             **basic_info,
@@ -414,6 +449,6 @@ class BGGScraper:
             'short_description': short_description or None,
             'raw_json': game_data,  # Include raw data for storage
         }
-        
+
         self.logger.info(f"Extracted game info: {game_info['title']} (BGG ID: {game_info['bgg_id']})")
         return game_info
